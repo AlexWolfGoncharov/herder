@@ -2703,6 +2703,9 @@ async fn a_suspended_client_replaces_no_connection_until_woken() {
     drop(sub);
 }
 
+/// How long one try at a machine that answers nothing lasts, and a little more.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(11);
+
 /// A machine that stays out of reach, as a hub left at home is from a laptop that travels,
 /// is tried every half minute or so at first, then only every one to two minutes: every try
 /// waits out the ten seconds an attempt is given. What the user asks of it, and a wake, try
@@ -2737,7 +2740,13 @@ async fn a_machine_out_of_reach_for_long_is_tried_less_often() {
     let tries = relay.accepted() - away;
     assert!((8..=20).contains(&tries), "{tries} tries in 20 minutes");
 
-    // The user asks something of it: it is tried at once, not after the wait.
+    // Between tries, the user asks something of it: it is tried at once, not after the wait.
+    // A try under way when the command comes is let run its course first, so the test waits
+    // for the backoff between tries, where the machine shows disconnected, not connecting.
+    wait_connection_within(CONNECT_TIMEOUT, &laptop, |state| {
+        matches!(state, ConnectionState::Disconnected { .. })
+    })
+    .await;
     let before = relay.accepted();
     let asked = tokio::spawn({
         let (laptop, host) = (laptop.clone(), host.clone());
