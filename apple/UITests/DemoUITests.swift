@@ -12,7 +12,10 @@ final class DemoUITests: XCTestCase {
         let explore = app.buttons["explore-demo"].firstMatch
         XCTAssertTrue(explore.waitForExistence(timeout: 15), "the empty state offers no demo")
         explore.tap()
-        app.tabBars.buttons["Board"].tap()
+        // The demo opens a moment after the tap; on a busy simulator, longer than a tap waits.
+        let board = app.tabBars.buttons["Board"]
+        XCTAssertTrue(board.waitForExistence(timeout: 15), "exploring the demo opened no tabs")
+        board.tap()
 
         XCTAssertTrue(app.buttons["leave-demo"].waitForExistence(timeout: 10), "the demo is not marked")
         let waiting = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Waiting for you, '")).firstMatch
