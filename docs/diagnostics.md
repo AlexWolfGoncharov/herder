@@ -20,7 +20,8 @@ Prevent Storing of IP Addresses; PostHog: Project settings → Discard client IP
 
 Sampled at the tail: every operation is recorded, and a trace is sent when its trace id falls
 in the 5% picked (the first 8 hex digits under 5% of `u32::MAX`, the same in every process), or
-when any operation in it took a second or more.
+when any operation in it took a second or more. A connection attempt that failed goes only when picked: one that times out is
+slow every time, and PostHog's `connect_failed` counts them all.
 
 | Span | Where | Data |
 | --- | --- | --- |
