@@ -52,20 +52,35 @@ impl Scrub {
         any.then_some(out)
     }
 
-    /// Whether a trace's transaction is sent: picked by its trace id, or slow.
+    /// Whether a trace's transaction is sent: picked by its trace id, or slow. A connection
+    /// attempt that failed goes only when picked: one to an address that is not there is
+    /// slow by its timeout every time, and a client retrying a machine out of reach makes
+    /// thousands; PostHog's `connect_failed` counts every one, with how it failed.
     pub fn keeps(&self, transaction: &Transaction<'_>) -> bool {
         let slow = |start: std::time::SystemTime, end: Option<std::time::SystemTime>| {
             end.and_then(|end| end.duration_since(start).ok())
                 .is_some_and(|took| took >= SLOW)
         };
-        let trace_id = transaction
+        let trace = transaction
             .contexts
             .values()
             .find_map(|context| match context {
-                Context::Trace(trace) => Some(trace.trace_id),
+                Context::Trace(trace) => Some(trace),
                 _ => None,
             });
-        trace_id.is_some_and(|trace_id| picked(trace_id, self.base_rate))
+        let failed_attempt = trace.is_some_and(|trace| {
+            trace.op.as_deref() == Some(CONNECT_OP)
+                && trace
+                    .data
+                    .get("outcome")
+                    .and_then(|outcome| outcome.as_str())
+                    == Some("failed")
+        });
+        let picked = trace.is_some_and(|trace| picked(trace.trace_id, self.base_rate));
+        if failed_attempt {
+            return picked;
+        }
+        picked
             || slow(transaction.start_timestamp, transaction.timestamp)
             || transaction
                 .spans
@@ -131,6 +146,9 @@ impl Scrub {
         }
     }
 }
+
+/// The operation of the client core's connection attempts, a span each.
+const CONNECT_OP: &str = "herder_client_core::supervisor::connect";
 
 /// Whether `trace_id` is among the `rate` of traces picked: alike in every process.
 pub fn picked(trace_id: TraceId, rate: f64) -> bool {

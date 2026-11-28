@@ -316,6 +316,47 @@ fn a_trace_is_picked_alike_everywhere_and_a_slow_one_always_goes() {
     );
 }
 
+/// A connection attempt that failed, slow by its timeout, goes only when its trace is picked:
+/// a client retrying a machine out of reach would send thousands. One that worked and was
+/// slow always goes.
+#[test]
+fn a_failed_connection_attempt_goes_only_when_picked() {
+    let attempt = |trace_id: TraceId, outcome: &str| {
+        let start = SystemTime::UNIX_EPOCH;
+        let context = TraceContext {
+            trace_id,
+            op: Some("herder_client_core::supervisor::connect".into()),
+            data: Map::from([
+                ("route".to_owned(), json!("home_network")),
+                ("outcome".to_owned(), json!(outcome)),
+            ]),
+            ..Default::default()
+        };
+        let handshake = Span {
+            start_timestamp: start,
+            timestamp: Some(start + Duration::from_secs(5)),
+            ..Default::default()
+        };
+        Transaction {
+            name: Some("connect".into()),
+            start_timestamp: start,
+            timestamp: Some(start + Duration::from_secs(10)),
+            contexts: Map::from([("trace".to_owned(), Context::Trace(Box::new(context)))]),
+            spans: vec![handshake],
+            ..Default::default()
+        }
+    };
+    let low: TraceId = "0000000a77b34da6a3ce929d0e0e4736".parse().unwrap();
+    let high: TraceId = "fff92f3577b34da6a3ce929d0e0e4736".parse().unwrap();
+    let scrub = Scrub {
+        base_rate: BASE_RATE,
+        ..scrub()
+    };
+    assert!(!scrub.keeps(&attempt(high, "failed")));
+    assert!(scrub.keeps(&attempt(low, "failed")));
+    assert!(scrub.keeps(&attempt(high, "ok")));
+}
+
 #[test]
 fn a_traceparent_becomes_the_trace_a_span_continues() {
     assert_eq!(
