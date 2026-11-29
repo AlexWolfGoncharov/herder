@@ -169,8 +169,11 @@ under Workspace (Mac) or **Hub › Integrations** (iPhone). The data is in `Mock
 Slack (healthy), Telegram (needs setup), GitHub (healthy, on the hub) and Sentry (failing:
 token expired) are installed; Linear, Jira, Discord, Playwright, Figma, Postgres, PagerDuty and
 Your own MCP server are available. Every action shows "This is a mock: nothing changed".
+Each tile shows the company's logo in white on its brand colour, the same in light and dark
+mode (`IntegrationLogo`; sources and licences in
+`apple/HerderKit/Sources/HerderKit/Resources/IntegrationLogos/NOTICE.md`).
 
-Screenshots: `integrations-mac.png`, `integrations-mac-narrow.png`,
+Screenshots: `integrations-mac.png`, `integrations-mac-light.png`, `integrations-mac-narrow.png`,
 `integrations-page-{github,sentry,linear}-mac.png`, `integrations-install-mac.png`
 (`IntegrationsScreenshotTests`, in the apple workflow's `herderkit-screenshots` artifact), and
 `ios-integrations.png`, `ios-integrations-available.png`, `ios-integrations-page.png`,

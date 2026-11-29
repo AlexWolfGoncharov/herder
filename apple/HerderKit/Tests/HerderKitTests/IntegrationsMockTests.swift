@@ -23,6 +23,16 @@ import Testing
         #expect(Page.integrations.title(in: fleet) == "Integrations")
         #expect(CompactTab(.integrations) == .hub)
     }
+
+    /// Every company's integration draws its own logo on its brand's colour; only your own MCP
+    /// server keeps the neutral symbol.
+    @Test func everyCompanyHasItsLogo() {
+        for integration in MockIntegrations.catalog where integration.id != "local.mcp" {
+            #expect(integration.logo.flatMap(IntegrationLogo.picture) != nil, "\(integration.name)")
+            #expect(integration.brand != nil, "\(integration.name)")
+        }
+        #expect(MockIntegrations.find("local.mcp")?.logo == nil)
+    }
 }
 
 #if os(macOS)
@@ -36,6 +46,11 @@ import SwiftUI
 @MainActor @Suite(.serialized) struct IntegrationsScreenshotTests {
     @Test func drawsTheCatalog() async throws {
         try await shoot(window(.integrations), size: CGSize(width: 1432, height: 900), named: "integrations-mac.png")
+    }
+
+    @Test func drawsTheCatalogInLightMode() async throws {
+        try await shoot(window(.integrations), scheme: .light, size: CGSize(width: 1432, height: 900),
+                        named: "integrations-mac-light.png")
     }
 
     @Test func drawsTheCatalogInANarrowWindow() async throws {
@@ -73,15 +88,16 @@ import SwiftUI
                             opened: { _ in }, perform: { _ in })
     }
 
-    private func shoot(_ content: some View, collapsed: Bool = false, size: CGSize, named name: String) async throws {
+    private func shoot(_ content: some View, collapsed: Bool = false, scheme: ColorScheme = .dark, size: CGSize,
+                       named name: String) async throws {
         UserDefaults.standard.set(collapsed, forKey: "sidebarCollapsed")
         defer { UserDefaults.standard.removeObject(forKey: "sidebarCollapsed") }
         let view = content
             .frame(width: size.width, height: size.height)
             .background(Theme.canvas)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, scheme)
         let host = NSHostingView(rootView: view)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
