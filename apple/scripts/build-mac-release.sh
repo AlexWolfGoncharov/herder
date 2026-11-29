@@ -48,7 +48,7 @@ else
     DEVELOPMENT_TEAM="$APPLE_TEAM_ID" HERDER_MAC_ENTITLEMENTS="$(apple/scripts/adhoc-entitlements.sh)"
   codesign --force --sign - --options runtime --entitlements apple/App/herder.entitlements \
     "$work/herder.xcarchive/Products/Applications/herder.app"
-  apple/scripts/upload-dsyms.sh "${SENTRY_DSN_MACOS:-}" "$work/herder.xcarchive"
+  apple/scripts/upload-dsyms.sh "${SENTRY_DSN_MACOS:-}" "$work/herder.xcarchive" herder-macos
 
   identity=$(security find-identity -v -p codesigning |
     awk '/"Developer ID Application: .*\('"$APPLE_TEAM_ID"'\)"/ { print $2; exit }')

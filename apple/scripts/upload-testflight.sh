@@ -62,4 +62,4 @@ PLIST
 xcodebuild -exportArchive -archivePath "$work/herder.xcarchive" \
   -exportOptionsPlist "$work/ExportOptions.plist" -exportPath "$work/export" "${auth[@]}"
 echo "uploaded herder $version ($BUILD_NUMBER) for $platform to App Store Connect"
-apple/scripts/upload-dsyms.sh "$dsn" "$work/herder.xcarchive"
+apple/scripts/upload-dsyms.sh "$dsn" "$work/herder.xcarchive" "herder-$platform"
