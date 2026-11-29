@@ -231,13 +231,12 @@ struct DesktopShell: View {
 
     private var switcher: Switcher { Switcher(fleet: fleet, item: section, session: $session, order: order) }
 
-    /// How many tasks are open and how many of them work, how many requests wait for the user,
-    /// then the machines while one is not connected.
+    /// How many tasks are open and how many of them work, then the machines while one is not
+    /// connected.
     private func boardStatus(_ lists: ShownLists) -> String {
         let tasks = lists.board()
         let working = tasks.filter { $0.state == .working }.count
-        let waiting = lists.requests.count
-        let line = "\(tasks.count) open · \(working) working" + (waiting > 0 ? " · \(waiting) need you" : "")
+        let line = "\(tasks.count) open · \(working) working"
         let hosts = lists.machines.filter { !$0.hub }
         let connected = hosts.filter(\.connected).count
         return connected < hosts.count || hosts.isEmpty ? "\(line) · \(MachinesView.connections(lists.machines))" : line

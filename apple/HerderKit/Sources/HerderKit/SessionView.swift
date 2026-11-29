@@ -1104,9 +1104,9 @@ enum InspectorPresentation: Equatable {
     }
 }
 
-/// What the session's agents wait on the user for, a card each above its own: an agent it spawned
-/// asks the user, not it, and no one opens a child to find out it waits. Each card names the
-/// agent and opens it, and answers in place. Many scroll, so the composer stays.
+/// What the session's agents wait on the user for, a compact card each above its own: an agent
+/// it spawned asks the user, not it, and no one opens a child to find out it waits. Each card
+/// names the agent and opens it, and answers in place. Many scroll, so the composer stays.
 private struct ChildRequests: View {
     let fleet: Fleet
     let key: SessionKey
@@ -1125,7 +1125,7 @@ private struct ChildRequests: View {
     private func cards(_ requests: [PendingRequest]) -> some View {
         VStack(spacing: 8) {
             ForEach(requests) { request in
-                RequestCard(request: request, fleet: fleet, open: open)
+                RequestCard(request: request, fleet: fleet, open: open, compact: true)
                     .accessibilityIdentifier("child-request")
             }
         }

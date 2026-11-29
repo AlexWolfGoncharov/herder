@@ -95,4 +95,18 @@ struct ChildRequestTests {
         #expect(said.subtitle == "a")
         #expect(said.body == "cargo test --workspace")
     }
+
+    @Test func theCompactCardSaysTheToolAndKeepsTheCommandForDetails() throws {
+        let requests = Self.tree().requests
+        let ask = try #require(requests.first { $0.requestId == "a" }?.plainAsk)
+        #expect(ask.tool == "cargo test --workspace")
+        #expect(ask.detail == nil)
+        var bash = try #require(requests.first { $0.requestId == "a" })
+        bash = PendingRequest(requestId: "b", session: bash.session, kind: .approval(summary: "Bash: cargo test -p herder"),
+                              since: bash.since, age: bash.age)
+        #expect(bash.plainAsk?.tool == "Bash")
+        #expect(bash.plainAsk?.detail == "cargo test -p herder")
+        // A question asks more than one line can.
+        #expect(requests.first { $0.requestId == "q" }?.plainAsk == nil)
+    }
 }

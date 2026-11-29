@@ -264,7 +264,7 @@ private struct NeedsYou: View {
         if !requests.isEmpty {
             TaskSectionHeading(title: "Needs you", count: requests.count)
             ForEach(requests) { request in
-                RequestCard(request: request, fleet: fleet, open: open)
+                RequestCard(request: request, fleet: fleet, open: open, compact: true)
                     .padding(.bottom, 8)
                     .taskListRow()
             }
