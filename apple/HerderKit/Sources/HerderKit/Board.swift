@@ -253,6 +253,39 @@ extension Lists {
     }
 }
 
+/// What the Board shows first, above its tasks: every approval and question waiting for the
+/// user, a card each that names the session asking and answers in place. An agent another
+/// session spawned asks here too, as it would go unseen folded under its task.
+private struct NeedsYou: View {
+    let fleet: Fleet
+    let selection: Binding<SessionKey?>?
+    let query: String
+    @Environment(\.pageMargin) private var margin
+
+    /// Opens the asking session beside the Board, where there is a selection; else it is pushed.
+    private var open: ((SessionKey) -> Void)? {
+        guard let selection else { return nil }
+        return { key in selection.wrappedValue = key }
+    }
+
+    var body: some View {
+        let requests = fleet.lists.requests.filter { $0.session.matches(query) }
+        if !requests.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeading(title: "Needs you", count: requests.count)
+                    .padding(.bottom, -2)
+                    .frame(maxWidth: .infinity, minHeight: Theme.sectionHeight, alignment: .bottomLeading)
+                ForEach(requests) { request in
+                    RequestCard(request: request, fleet: fleet, open: open, compact: true)
+                }
+            }
+            .padding(.horizontal, margin)
+            .padding(.bottom, 4)
+            .background(.ground)
+        }
+    }
+}
+
 /// The app's home: every open task, a task tree with its agents folded under its row, in
 /// sections a day, newest first. Archiving a task completes it: the check on its row, E on the
 /// Mac or a swipe on iOS, with Undo in the toast and on ⌘Z; archiving the open task opens the next.
@@ -303,6 +336,9 @@ struct BoardView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
+        // Above the list, not in it: the Mac's list keeps its rows where they are as one is
+        // added above them, and a request arriving would come in out of view.
+        .safeAreaInset(edge: .top, spacing: 0) { NeedsYou(fleet: fleet, selection: selection, query: query) }
         #if os(macOS)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity, alignment: .leading)

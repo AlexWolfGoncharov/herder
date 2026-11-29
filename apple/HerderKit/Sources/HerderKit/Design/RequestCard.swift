@@ -7,11 +7,14 @@ struct RequestCard: View {
     let fleet: Fleet
     /// Shows which session asked, in a row that opens it; off inside that session's own view.
     var showsSession = true
-    /// Where the session row opens the session on iPad and the Mac; `nil` pushes it.
-    var selection: Binding<SessionKey?>? = nil
+    /// Opens the session from its row beside the list, on iPad and the Mac; `nil` pushes it.
+    var open: ((SessionKey) -> Void)? = nil
     /// The session's composer below the card takes the user's own answer, so the card has no
     /// field of its own.
     var answersInComposer = false
+    /// One plain line for an approval, saying which session wants to use what, with the
+    /// command behind Details: where requests other sessions ask are listed.
+    var compact = false
     @State private var answer = ""
     /// The choices ticked on a multi-select question, sent together with Submit.
     @State private var picks = Picks()
@@ -26,7 +29,9 @@ struct RequestCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let secret = request.secretRequest {
+            if compact, let ask = request.plainAsk {
+                compactApproval(ask)
+            } else if let secret = request.secretRequest {
                 SecretRequestAsk(
                     request: request, fleet: fleet, secret: secret, picked: $storeSet, value: $secretValue,
                     context: AnyView(VStack(alignment: .leading, spacing: 8) {
@@ -69,6 +74,35 @@ struct RequestCard: View {
             picks = Picks()
             storeSet = nil
             secretValue = SecretInput()
+        }
+    }
+
+    private func compactApproval(_ ask: (tool: String, detail: String?)) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SessionButton(key: request.session.key, open: open) {
+                Text("\(Text(request.session.title).fontWeight(.semibold)) wants to use \(ask.tool)")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .accessibilityHint("Opens the session")
+            if let detail = ask.detail {
+                DisclosureGroup("Details") {
+                    TranscriptText(detail, style: .footnote, monospaced: true)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.raised, in: .rect(cornerRadius: 8))
+                        .padding(.top, 6)
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.secondary)
+            }
+            HStack(spacing: 10) {
+                ActionButton(title: "Deny", style: .secondary) { await fleet.answer(request, allow: false) }
+                ActionButton(title: "Allow", style: .primary) { await fleet.answer(request, allow: true) }
+            }
         }
     }
 
@@ -183,14 +217,8 @@ struct RequestCard: View {
     }
 
     /// The session that asks, opening it as a session row does.
-    @ViewBuilder private var sessionLink: some View {
-        if let selection {
-            Button { selection.wrappedValue = request.session.key } label: { sessionLine }
-                .buttonStyle(.plain)
-        } else {
-            NavigationLink(value: NavRoute.session(request.session.key)) { sessionLine }
-                .buttonStyle(.plain)
-        }
+    private var sessionLink: some View {
+        SessionButton(key: request.session.key, open: open) { sessionLine }
     }
 
     private var sessionLine: some View {
@@ -385,5 +413,16 @@ private struct ChoiceButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(ticked == true ? .isSelected : [])
+    }
+}
+
+extension PendingRequest {
+    /// A plain approval as its compact card says it: the tool, from the summary's `Tool: detail`,
+    /// and the rest for Details. `nil` for a question, and for a secret, whose card asks more.
+    var plainAsk: (tool: String, detail: String?)? {
+        guard case .approval(let summary) = kind, secret == nil, secretRequest == nil else { return nil }
+        guard let colon = summary.range(of: ": ") else { return (summary, nil) }
+        let detail = summary[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+        return (String(summary[..<colon.lowerBound]), detail.isEmpty ? nil : detail)
     }
 }
