@@ -245,13 +245,14 @@ extension Lists {
     }
 }
 
-/// The Board's first section: every approval and question waiting for the user, a card each
-/// that names the session asking and answers in place. An agent another session spawned asks
-/// here too, as it would go unseen folded under its task.
+/// What the Board shows first, above its tasks: every approval and question waiting for the
+/// user, a card each that names the session asking and answers in place. An agent another
+/// session spawned asks here too, as it would go unseen folded under its task.
 private struct NeedsYou: View {
     let fleet: Fleet
     let selection: Binding<SessionKey?>?
     let query: String
+    @Environment(\.pageMargin) private var margin
 
     /// Opens the asking session beside the Board, where there is a selection; else it is pushed.
     private var open: ((SessionKey) -> Void)? {
@@ -262,12 +263,17 @@ private struct NeedsYou: View {
     var body: some View {
         let requests = fleet.lists.requests.filter { $0.session.matches(query) }
         if !requests.isEmpty {
-            TaskSectionHeading(title: "Needs you", count: requests.count)
-            ForEach(requests) { request in
-                RequestCard(request: request, fleet: fleet, open: open, compact: true)
-                    .padding(.bottom, 8)
-                    .taskListRow()
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeading(title: "Needs you", count: requests.count)
+                    .padding(.bottom, -2)
+                    .frame(maxWidth: .infinity, minHeight: Theme.sectionHeight, alignment: .bottomLeading)
+                ForEach(requests) { request in
+                    RequestCard(request: request, fleet: fleet, open: open, compact: true)
+                }
             }
+            .padding(.horizontal, margin)
+            .padding(.bottom, 4)
+            .background(.ground)
         }
     }
 }
@@ -299,7 +305,6 @@ struct BoardView: View {
                 ForEach(fleet.starting.filter { !$0.draft.isChat }) { StartingCard(start: $0, fleet: fleet).taskListRow() }
             }
             #endif
-            NeedsYou(fleet: fleet, selection: selection, query: query)
             if sections.isEmpty {
                 Text(query.isEmpty ? "Nothing open." : "No tasks match.")
                     .foregroundStyle(Theme.tertiary)
@@ -323,6 +328,9 @@ struct BoardView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
+        // Above the list, not in it: the Mac's list keeps its rows where they are as one is
+        // added above them, and a request arriving would come in out of view.
+        .safeAreaInset(edge: .top, spacing: 0) { NeedsYou(fleet: fleet, selection: selection, query: query) }
         #if os(macOS)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity, alignment: .leading)
