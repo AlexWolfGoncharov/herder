@@ -782,14 +782,17 @@ private struct TaskRow: View {
         let shown = false
         #endif
         return ZStack(alignment: .trailing) {
-            if let lastActive = tree.lastActive {
-                RelativeTime(date: lastActive)
-                    .font(Theme.meta)
-                    .foregroundStyle(Theme.tertiary)
-                    .fixedSize()
-                    .opacity(shown ? 0 : 1)
-                    .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                CatchingUpMark(catchingUp: tree.lead.catchingUp)
+                if let lastActive = tree.lastActive {
+                    RelativeTime(date: lastActive)
+                        .font(Theme.meta)
+                        .foregroundStyle(Theme.tertiary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
             }
+            .opacity(shown ? 0 : 1)
             #if os(macOS)
             let archived = tree.lead.state == .archived
             Button(action: toggle) {

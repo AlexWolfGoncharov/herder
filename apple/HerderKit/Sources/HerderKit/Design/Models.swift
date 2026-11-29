@@ -55,6 +55,8 @@ struct SessionSummary: Hashable, Identifiable {
     /// The bot that started it; `nil` for one started from the apps or by an agent, and for a
     /// child, whose task's top says.
     var origin: SessionOrigin?
+    /// Whether events it missed are still on their way; see `SessionModel.catchingUp(to:)`.
+    var catchingUp = false
 }
 
 /// An approval or a question waiting on the user: the one its session pins, with how many

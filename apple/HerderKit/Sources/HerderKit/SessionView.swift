@@ -249,6 +249,7 @@ private struct SessionPane: View {
                     if let machine = fleet.machines.first(where: { $0.hostId == key.hostId }) {
                         SignalLabel(signal: ConnectionSignal(machine))
                     }
+                    CatchingUpMark(catchingUp: fleet.catchingUp(key), labelled: true)
                 }
                 .contentShape(.rect)
             }

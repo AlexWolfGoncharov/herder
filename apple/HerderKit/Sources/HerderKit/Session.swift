@@ -162,6 +162,10 @@ struct SessionModel {
     /// How far the journal is folded: the last event's number, 0 before any.
     var lastSeq: UInt64 { timeline.last?.seq ?? 0 }
 
+    /// Whether it is catching up with its machine, which lists `head` as its journal's last
+    /// event: loaded, with events it missed still on their way, as after a reconnect.
+    func catchingUp(to head: UInt64) -> Bool { loaded && lastSeq < head }
+
     /// Whether it shows more of the session than `other`, another copy's fold or none: loaded
     /// where that is not, or folded further.
     func showsMore(than other: SessionModel?) -> Bool {

@@ -34,6 +34,7 @@ struct SessionRow: View {
                             .foregroundStyle(Theme.accent)
                     }
                     Spacer(minLength: 4)
+                    CatchingUpMark(catchingUp: session.catchingUp)
                     Text(session.age)
                         .font(.caption)
                         .foregroundStyle(Theme.tertiary)
@@ -211,6 +212,40 @@ extension PrState {
         switch self {
         case .open, .draft: 0
         case .merged, .closed: 1
+        }
+    }
+}
+
+/// A session catching up with its machine (`SessionModel.catchingUp(to:)`), as after a
+/// reconnect: a mini spinner, with "Catching up…" beside it where `labelled`. It comes once the
+/// session has been behind for `delay`, so the moment between its machine listing a new event
+/// and the event arriving shows nothing, and goes the moment the session is current.
+struct CatchingUpMark: View {
+    let catchingUp: Bool
+    var labelled = false
+    @State private var behindLong = false
+
+    static let delay: Duration = .seconds(1)
+
+    var body: some View {
+        // Empty while it shows nothing, and still in the view, for its timer.
+        HStack(spacing: 4) {
+            if catchingUp && behindLong {
+                ProgressView().controlSize(.mini).tint(Theme.secondary)
+                    .accessibilityLabel("Catching up")
+                    .accessibilityIdentifier("catchingUp")
+                if labelled {
+                    Text("Catching up…").foregroundStyle(Theme.secondary).lineLimit(1)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .fixedSize()
+        .task(id: catchingUp) {
+            behindLong = false
+            guard catchingUp else { return }
+            try? await Task.sleep(for: Self.delay)
+            if !Task.isCancelled { behindLong = true }
         }
     }
 }

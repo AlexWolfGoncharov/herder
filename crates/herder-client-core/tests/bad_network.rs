@@ -2828,3 +2828,79 @@ fn opening_a_long_session_on_a_slow_link_shows_its_latest_events_first() {
         assert!(replayed > secs(60), "the replay was no load: {replayed:?}");
     });
 }
+
+/// What an app shows as a session catching up after a reconnect: the machine's list names the
+/// journal's new head as soon as the app is back, while the session's subscription still holds
+/// less, and the subscription reaches that head once the missed events have replayed. The apps
+/// read the two side by side (P26.35): "Catching up…" shows between those two moments only.
+#[test]
+fn a_session_lags_its_listed_head_while_it_catches_up_and_then_reaches_it() {
+    run(async {
+        let mut world = World::start(47, 1, Some(1_500_000)).await;
+        world.app.synced(world.host.clone()).await.unwrap();
+        let listed = |world: &World| {
+            let machine = world.machine();
+            let head = machine
+                .sessions
+                .iter()
+                .find(|head| head.session_id == world.session);
+            head.map_or(0, |head| head.head_seq)
+        };
+        let held = |world: &World| world.seen.events().last().map_or(0, |event| event.seq);
+        assert_eq!(listed(&world), held(&world), "behind before the drop");
+
+        // Away while a turn adds a megabyte and a half to the session.
+        world.excuse(Instant::now(), Instant::now() + secs(3600));
+        world.app.suspend();
+        world.net.kill(None, Kill::Silent);
+        let sent = world
+            .truth
+            .send(world.host.clone(), prompt(&world.session, 1));
+        assert_eq!(sent.await.unwrap(), CommandResult::Applied);
+        let mut ended = world.real.ended.subscribe();
+        tokio::time::timeout(secs(30), ended.wait_for(|ended| *ended == 1))
+            .await
+            .expect("the turn did not end")
+            .unwrap();
+        let before = listed(&world);
+        assert!(
+            world.real.events().last().unwrap().seq > before,
+            "the list moved while away"
+        );
+        world.trouble(Trouble::Link(HALF_SECOND)).await;
+        tokio::time::sleep(secs(20)).await;
+        let woken = Instant::now();
+        world.app.wake();
+
+        // Looked at every millisecond, as often as an app could redraw.
+        let mut behind_from = None;
+        let caught_up = loop {
+            let (listed, held) = (listed(&world), held(&world));
+            if listed > before && held < listed && behind_from.is_none() {
+                behind_from = Some(woken.elapsed());
+            }
+            if listed > before && held >= listed {
+                break woken.elapsed();
+            }
+            assert!(
+                woken.elapsed() < secs(60),
+                "never caught up: held {held} of {listed}"
+            );
+            tokio::time::sleep(ms(1)).await;
+        };
+        let behind_from =
+            behind_from.expect("the list never named the new head ahead of the replay");
+        eprintln!(
+            "the list named head {} after {behind_from:?}; caught up after {caught_up:?}",
+            listed(&world)
+        );
+        // The catch-up is a megabyte and a half at 500 kB a second: seconds an app shows it.
+        assert!(
+            caught_up > behind_from + secs(2),
+            "behind for {:?} only",
+            caught_up - behind_from
+        );
+        assert_eq!(listed(&world), held(&world));
+        world.nothing_wrong();
+    });
+}
