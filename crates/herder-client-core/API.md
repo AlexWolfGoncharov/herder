@@ -194,7 +194,7 @@ everything stops once the last clone is dropped.
 | `async log_in(hosts: Vec<String>, fingerprint: String, shown: impl FnOnce(&str, Timestamp) + Send) -> Result<Machine, Error>` | Rust-only, for `herder login`: signs this device in without a passkey. `shown` gets the code to show and when it expires; once an app of a person approves it, the machine is saved as theirs. Fails with `Rejected` when the request expires or is refused. |
 | `async synced(host_id: HostId) -> Result<(), Error>` | Waits until a machine is connected and has sent everything owed for what was sent before. |
 | `suspend()` | The app went to the background: saves the offline cache (blocking) and stops retrying lost connections. |
-| `wake()` | The app is in the foreground: reconnects every disconnected machine now and probes every connected one, replacing a dead connection. |
+| `wake()` | The app is in the foreground, or its network changed: moves each WireGuard tunnel that is up to the current network, reconnects every disconnected machine now and probes every connected one, replacing a dead connection. |
 | `subscribe_session(host_id: HostId, session_id: SessionId) -> Result<SessionSubscription, Error>` | Streams a session, cached state first, across reconnects. |
 | `show_sessions(host_id: HostId, session_ids: Vec<SessionId>) -> Result<(), Error>` | Says which sessions of the machine the app shows now, replacing what it said before (empty: none). Their replays go first on each connection; see Flaky networks. |
 | `async send(host_id: HostId, command: CommandBody) -> Result<CommandResult, Error>` | Sends a command and waits for the answer; resent with the same id after a reconnect. |

@@ -50,8 +50,9 @@ reaches home.
   the apps' Hub tab, or `herder vpn import <name> <file>` in a terminal; the TUI shares the
   profile). `herder vpn list` and `herder vpn remove <id>` list and remove them. It is a standard `wg-quick` config:
   `[Interface] PrivateKey, Address` (`DNS`, `MTU` read, `DNS` ignored) and one `[Peer]
-  PublicKey, PresharedKey?, Endpoint, AllowedIPs` (`PersistentKeepalive` ignored: herder's
-  own pings keep the path warm while it is used, and nothing should while it is not).
+  PublicKey, PresharedKey?, Endpoint, AllowedIPs, PersistentKeepalive?` (kept while the
+  tunnel is up, 25 s when unset or 0: a mobile carrier's NAT forgets an idle UDP mapping in
+  about 30 s, sooner than herder's idle pings come, and then the server's packets go nowhere).
 - **Stored**: in `<config_dir>/wireguard.json`, mode 0600 in the 0700 config dir, beside the
   device keys in `machines.json`, and only there: the private key never leaves the device,
   is never sent to a daemon, and never goes in a fleet link. Removing the tunnel deletes it.
@@ -65,6 +66,14 @@ reaches home.
   socket, and a userspace TCP/IP stack (`smoltcp`) whose TCP sockets client-core's dial
   uses instead of a kernel `TcpStream`. The rest of the dial (TLS, upgrade, hello) is
   unchanged.
+- **On a mobile network** (P28.12): a handshake initiation that gets no answer is sent again
+  after 1 s, then 2 s and 4 s, not boringtun's 5 s, which is a connection's whole connect
+  timeout. On `Client::wake` (foreground, or the network changed) each tunnel that is up
+  sends from a fresh UDP socket, on whatever path the system routes now, handshakes at once,
+  and sends again the TCP data of the last 2 s, which the old path may have lost and TCP
+  would otherwise resend only after its retransmission timer (1 s at least, doubling). The
+  server follows the device to its new address, as WireGuard roams; the hub's endpoint does
+  on any authenticated packet, a keepalive included.
 
 ### Hub via herder's WireGuard (P27.4)
 
@@ -199,9 +208,10 @@ connection is needed; never a move mid-use.
   WebSocket) exist only while a connection or a race uses them. The tunnel's UDP socket is
   opened by the first dial through it and closed 30 s after the last connection on it ends.
   A suspended app (`Client::suspend`) keeps nothing up that it would not already.
-- No keepalive of herder's own beyond the connection's pings: WireGuard's
-  `PersistentKeepalive` is ignored, the WireGuard handshake rekeys only while there is
-  traffic, and the ping is the only steady traffic.
+- While a tunnel is up it sends a WireGuard keepalive (32 bytes) every `PersistentKeepalive`
+  seconds, 25 s by default, so a NAT on the way keeps the device's mapping; the WireGuard
+  handshake rekeys only while there is traffic. A tunnel is up only while a connection uses
+  it and 30 s after, so a device that uses no route through it sends nothing.
 - An idle connection is pinged every 25 s instead of 10 s (P27.2), still finding a dead link
   within P26.12's bounds.
 

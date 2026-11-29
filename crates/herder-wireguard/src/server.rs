@@ -244,6 +244,7 @@ impl State {
     /// Takes in a datagram from `from`.
     async fn take(&mut self, datagram: &[u8], from: SocketAddr, out: &mut [u8]) {
         let mut cookie = [0u8; 64];
+        let mut data_packet = false;
         let index = match self
             .limiter
             .verify_packet(Some(from.ip()), datagram, &mut cookie)
@@ -292,7 +293,10 @@ impl State {
             }
             Ok(Packet::HandshakeResponse(response)) => response.receiver_idx >> 8,
             Ok(Packet::PacketCookieReply(reply)) => reply.receiver_idx >> 8,
-            Ok(Packet::PacketData(data)) => data.receiver_idx >> 8,
+            Ok(Packet::PacketData(data)) => {
+                data_packet = true;
+                data.receiver_idx >> 8
+            }
         };
         let Some(session) = self.sessions.get_mut(&index) else {
             return;
@@ -318,6 +322,12 @@ impl State {
                     if IpAddr::from(source) == session.peer.address {
                         self.shared.lock().receive(packet.to_vec());
                     }
+                    break;
+                }
+                // A keepalive: the peer may send it from a new address, as a device does
+                // after its network changed or its NAT forgot it.
+                TunnResult::Done if data_packet && input == datagram => {
+                    session.from = Some(from);
                     break;
                 }
                 TunnResult::Done | TunnResult::Err(_) => break,

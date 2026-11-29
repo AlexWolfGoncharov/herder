@@ -4,10 +4,10 @@
 //!
 //! A config is the standard `wg-quick` text a router exports as a file or a QR code: one
 //! `[Interface]` with this device's `PrivateKey` and `Address`, and one `[Peer]` with the
-//! server's `PublicKey`, `Endpoint` and `AllowedIPs`, and optionally a `PresharedKey`. `DNS`,
-//! `MTU`, `ListenPort` and `PersistentKeepalive` are read and ignored: herder resolves
-//! nothing through the tunnel, and its own pings keep the path warm only while a connection
-//! uses it.
+//! server's `PublicKey`, `Endpoint` and `AllowedIPs`, and optionally a `PresharedKey` and a
+//! `PersistentKeepalive`, which the tunnel keeps while it is up (25 s when unset or 0: a
+//! mobile carrier's NAT forgets a quiet device sooner than herder's idle pings come). `DNS`,
+//! `MTU` and `ListenPort` are read and ignored: herder resolves nothing through the tunnel.
 //!
 //! Configs are kept in `<config_dir>/wireguard.json`, private to the user as the device keys
 //! are ([`crate::profile`]). The private key never leaves this device.
@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
-use herder_wireguard::{Key, TcpStream, Tunnel, TunnelConfig};
+use herder_wireguard::{KEEPALIVE, Key, TcpStream, Tunnel, TunnelConfig};
 use tokio::time::Instant;
 
 use base64::Engine as _;
@@ -85,6 +85,9 @@ pub(crate) struct Imported {
     pub(crate) preshared_key: Option<String>,
     pub(crate) endpoint: String,
     pub(crate) allowed_ips: Vec<String>,
+    /// Seconds between keepalives, as the config sets them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) persistent_keepalive: Option<u16>,
 }
 
 impl Imported {
@@ -146,6 +149,7 @@ pub(crate) fn parse(name: &str, text: &str) -> Result<Imported, String> {
     let (mut private_key, mut addresses) = (None, Vec::new());
     let (mut peer_public_key, mut preshared_key, mut endpoint, mut allowed_ips) =
         (None, None, None, Vec::new());
+    let mut persistent_keepalive = None;
     for (number, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.is_empty() {
@@ -175,8 +179,17 @@ pub(crate) fn parse(name: &str, text: &str) -> Result<Imported, String> {
                     addresses.push(self::cidr(cidr).map_err(at)?);
                 }
             }
-            (Section::Interface, "dns" | "mtu" | "listenport" | "fwmark" | "table")
-            | (Section::Peer, "persistentkeepalive") => {}
+            (Section::Interface, "dns" | "mtu" | "listenport" | "fwmark" | "table") => {}
+            (Section::Peer, "persistentkeepalive") => {
+                persistent_keepalive = match value {
+                    "off" => None,
+                    seconds => Some(seconds.parse::<u16>().map_err(|_| {
+                        at(format!(
+                            "PersistentKeepalive {seconds} is not seconds or `off`"
+                        ))
+                    })?),
+                };
+            }
             (Section::Interface, "preup" | "postup" | "predown" | "postdown" | "saveconfig") => {}
             (Section::Peer, "publickey") => peer_public_key = Some(self::key(value).map_err(at)?),
             (Section::Peer, "presharedkey") => {
@@ -215,6 +228,7 @@ pub(crate) fn parse(name: &str, text: &str) -> Result<Imported, String> {
             missing("Endpoint under [Peer]: herder dials the server, so it needs its address")
         })?,
         allowed_ips,
+        persistent_keepalive,
     })
 }
 
@@ -367,6 +381,7 @@ impl Tunnels {
                     .with_context(|| format!("{} is not an IP address", enrollment.address))?,
                 32,
             )],
+            persistent_keepalive: KEEPALIVE,
         };
         self.reach(hub_key(hub), opened_with, config, address).await
     }
@@ -436,6 +451,14 @@ impl Tunnels {
         });
     }
 
+    /// Moves every tunnel that is up to the network the system routes now: the device's
+    /// network changed, or may have.
+    pub(crate) fn roam(&self) {
+        for held in self.lock().values() {
+            held.tunnel.roam();
+        }
+    }
+
     /// Whether the imported tunnel `id` is up.
     pub(crate) fn is_up(&self, id: &str) -> bool {
         self.lock().contains_key(id)
@@ -467,6 +490,10 @@ fn tunnel_config(config: &Imported) -> anyhow::Result<TunnelConfig> {
         preshared_key: config.preshared_key.as_deref().map(key).transpose()?,
         endpoint: config.endpoint.clone(),
         addresses,
+        persistent_keepalive: config
+            .persistent_keepalive
+            .filter(|seconds| *seconds > 0)
+            .unwrap_or(KEEPALIVE),
     })
 }
 
@@ -523,10 +550,34 @@ PersistentKeepalive = 25
         assert_eq!(tunnel.allowed_ips, ["0.0.0.0/0", "::/0"]);
         assert_eq!(tunnel.endpoint, "home.example.net:51820");
         assert_eq!(tunnel.preshared_key, None);
+        assert_eq!(tunnel.persistent_keepalive, Some(25));
         assert_eq!(
             tunnel.view(false).kind,
             WireGuardKind::Imported,
             "the view carries no key"
+        );
+    }
+
+    #[test]
+    fn the_tunnel_keeps_the_configs_keepalive_or_25_s() {
+        let keepalive = |line: &str| {
+            let text = UNIFI.replace("PersistentKeepalive = 25\n", line);
+            tunnel_config(&parse("Home", &text).unwrap())
+                .unwrap()
+                .persistent_keepalive
+        };
+        assert_eq!(keepalive("PersistentKeepalive = 15\n"), 15);
+        // Unset or off, a device behind a carrier's NAT still needs one.
+        assert_eq!(keepalive(""), KEEPALIVE);
+        assert_eq!(keepalive("PersistentKeepalive = 0\n"), KEEPALIVE);
+        assert_eq!(keepalive("PersistentKeepalive = off\n"), KEEPALIVE);
+        assert!(
+            parse(
+                "Home",
+                &UNIFI.replace("PersistentKeepalive = 25", "PersistentKeepalive = soon")
+            )
+            .unwrap_err()
+            .contains("PersistentKeepalive soon is not seconds")
         );
     }
 

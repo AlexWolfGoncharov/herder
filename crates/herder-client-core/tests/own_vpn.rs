@@ -1,7 +1,8 @@
 //! A machine reached through the user's own WireGuard server, with a config imported once:
 //! the client adds the route from the config's `AllowedIPs`, ranks it right after the home
 //! network, connects through it when the home address does not answer, rides out a lossy and
-//! a cut path, and closes the tunnel once no route through it is in use.
+//! a cut path and a change of network, and closes the tunnel once no route through it is in
+//! use.
 //!
 //! The daemon is `herder_daemon::serve`, in this process. The WireGuard server is
 //! `herder_wireguard::Endpoint`, which forwards each connection to the daemon as a router's
@@ -158,9 +159,13 @@ async fn server(device: Key, daemon: SocketAddr) -> Arc<Endpoint> {
 
 /// The network between the device and its WireGuard server: UDP both ways, losing one
 /// datagram in `loss` (none at 0), each delayed by `delay_ms`, or none at all while cut.
+/// Nothing goes either way for a device address that was [`Path::left`].
 struct Path {
     addr: SocketAddr,
     cut: Arc<AtomicBool>,
+    /// The device's addresses on networks it left.
+    gone: Arc<std::sync::Mutex<Vec<SocketAddr>>>,
+    device: Arc<std::sync::Mutex<Option<SocketAddr>>>,
     loss: Arc<AtomicU64>,
     delay_ms: Arc<AtomicU64>,
 }
@@ -177,6 +182,7 @@ impl Path {
             Arc::new(AtomicU64::new(0)),
         );
         let device = Arc::new(std::sync::Mutex::new(None::<SocketAddr>));
+        let gone = Arc::new(std::sync::Mutex::new(Vec::<SocketAddr>::new()));
         let count = Arc::new(AtomicU64::new(0));
         // Whether the next datagram goes through.
         let passes = {
@@ -188,16 +194,20 @@ impl Path {
             }
         };
         tokio::spawn({
-            let (near, far, device, delay_ms, passes) = (
+            let (near, far, device, gone, delay_ms, passes) = (
                 Arc::clone(&near),
                 Arc::clone(&far),
                 Arc::clone(&device),
+                Arc::clone(&gone),
                 Arc::clone(&delay_ms),
                 passes.clone(),
             );
             async move {
                 let mut buf = vec![0u8; 2048];
                 while let Ok((len, from)) = near.recv_from(&mut buf).await {
+                    if gone.lock().unwrap().contains(&from) {
+                        continue;
+                    }
                     *device.lock().unwrap() = Some(from);
                     if passes() {
                         let (far, datagram) = (Arc::clone(&far), buf[..len].to_vec());
@@ -211,11 +221,16 @@ impl Path {
             }
         });
         tokio::spawn({
-            let delay_ms = Arc::clone(&delay_ms);
+            let (delay_ms, device, gone) = (
+                Arc::clone(&delay_ms),
+                Arc::clone(&device),
+                Arc::clone(&gone),
+            );
             async move {
                 let mut buf = vec![0u8; 2048];
                 while let Ok(len) = far.recv(&mut buf).await {
                     let to = *device.lock().unwrap();
+                    let to = to.filter(|to| !gone.lock().unwrap().contains(to));
                     if let (Some(to), true) = (to, passes()) {
                         let (near, datagram) = (Arc::clone(&near), buf[..len].to_vec());
                         let delay = Duration::from_millis(delay_ms.load(Ordering::SeqCst));
@@ -230,9 +245,17 @@ impl Path {
         Self {
             addr,
             cut,
+            gone,
+            device,
             loss,
             delay_ms,
         }
+    }
+
+    /// The device left the network it is on, as from Wi-Fi to cellular.
+    fn left(&self) {
+        let device = self.device.lock().unwrap().unwrap();
+        self.gone.lock().unwrap().push(device);
     }
 }
 
@@ -351,6 +374,19 @@ async fn away_from_home_the_machine_is_reached_through_the_own_vpn() {
     let back = machine_when(&client, |m| m.connection == ConnectionState::Connected).await;
     assert_eq!(back.address, Some(through.clone()));
     client.synced(host_id.clone()).await.unwrap();
+
+    // The device changes network, and the app wakes the client: the tunnel moves to the new
+    // path, the server follows it, and the connection carries on, answering at once.
+    let before = machine_when(&client, |m| m.connection == ConnectionState::Connected).await;
+    path.left();
+    client.wake();
+    tokio::time::timeout(Duration::from_secs(2), client.synced(host_id.clone()))
+        .await
+        .expect("the connection was stuck on the network the device left")
+        .unwrap();
+    let carried = machine_when(&client, |m| m.connection == ConnectionState::Connected).await;
+    assert_eq!(carried.quality.reconnects, before.quality.reconnects);
+    assert_eq!(carried.address, Some(through.clone()));
 
     // Back home: the machine is reached directly and the tunnel, used by no route, closes.
     client
