@@ -704,6 +704,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pod_address_the_hub_stops_naming_goes_with_its_routes() {
+        let strings = |all: &[&str]| all.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        // A hub in a pod named its load balancer and its pod's own address, and a tunnel
+        // covers both.
+        let before = strings(&["172.20.40.200:7447", "10.42.3.196:7447"]);
+        let mut addresses = before.clone();
+        let home = (
+            "home".to_owned(),
+            strings(&["172.20.40.0/24", "10.42.0.0/16"]),
+        );
+        assert!(vpn_routes(&mut addresses, std::slice::from_ref(&home)));
+        assert!(addresses.contains(&"wg://home/10.42.3.196:7447".to_owned()));
+
+        // It names the load balancer only now, reached at it.
+        let now = strings(&["172.20.40.200:7447"]);
+        assert!(follow(
+            &mut addresses,
+            &before,
+            &now,
+            Some("172.20.40.200:7447")
+        ));
+        assert!(vpn_routes(&mut addresses, std::slice::from_ref(&home)));
+        assert_eq!(
+            addresses,
+            ["172.20.40.200:7447", "wg://home/172.20.40.200:7447"]
+        );
+    }
+
+    #[test]
     fn a_wireguard_route_is_normalized_inside() {
         assert_eq!(
             normalize(" wg://home/192.168.1.5 ").unwrap(),
