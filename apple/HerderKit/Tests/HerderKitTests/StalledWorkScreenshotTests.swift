@@ -81,8 +81,12 @@ import Testing
             if let last { events.append(script.event(last)) }
             fleet.applyForTesting(SessionUpdate(events: events, streaming: []), to: script.key)
         }
-        // The lists rebuild a moment after the sessions change.
-        try await Task.sleep(for: .milliseconds(300))
+        // The lists rebuild a moment after the sessions change, once the main actor is free;
+        // other tests can hold it far longer than a fixed wait.
+        let rebuilt = await eventually {
+            fleet.lists.machines.contains { $0.hostId == "devbox" && $0.openWork > 0 }
+        }
+        try #require(rebuilt)
         return fleet
     }
 
