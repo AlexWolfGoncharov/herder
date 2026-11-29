@@ -261,6 +261,10 @@ private struct NeedsYou: View {
     let selection: Binding<SessionKey?>?
     let query: String
     @Environment(\.pageMargin) private var margin
+    /// How tall the cards are together.
+    @State private var height: CGFloat = 0
+    /// The most the cards take above the tasks: about two compact cards.
+    private static let tallest: CGFloat = 280
 
     /// Opens the asking session beside the Board, where there is a selection; else it is pushed.
     private var open: ((SessionKey) -> Void)? {
@@ -275,9 +279,17 @@ private struct NeedsYou: View {
                 SectionHeading(title: "Needs you", count: requests.count)
                     .padding(.bottom, -2)
                     .frame(maxWidth: .infinity, minHeight: Theme.sectionHeight, alignment: .bottomLeading)
-                ForEach(requests) { request in
-                    RequestCard(request: request, fleet: fleet, open: open, compact: true)
+                // Pinned, so many scroll on their own and leave the tasks room below.
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(requests) { request in
+                            RequestCard(request: request, fleet: fleet, open: open, compact: true)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 }
+                .frame(height: min(height, Self.tallest))
+                .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, margin)
             .padding(.bottom, 4)

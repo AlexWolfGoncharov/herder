@@ -40,7 +40,16 @@ struct RequestAlerts {
 
     private var alerts = RequestAlerts()
 
+    /// Off for a profile of its own (`HERDER_PROFILE`) and a UI test's fake fleet
+    /// (`HERDER_FAKE_FLEET`), as `DiagnosticsSwitch` asks nothing there: the system's prompt to
+    /// allow notifications would cover what the test taps.
+    private let enabled: Bool = {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["HERDER_PROFILE"] == nil && environment["HERDER_FAKE_FLEET"] == nil
+    }()
+
     func show(_ requests: [PendingRequest]) {
+        guard enabled else { return }
         let (post, withdraw) = alerts.update(requests, now: .now)
         let count = requests.count
         let center = UNUserNotificationCenter.current()
