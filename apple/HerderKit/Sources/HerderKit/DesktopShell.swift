@@ -757,7 +757,7 @@ struct ProjectSessions: View {
     /// The sessions sent from a draft here that are still starting, on iPhone, which shows no
     /// draft cards beside its lists.
     var starting: [StartingSession] = []
-    @AppStorage(BoardSort.sessionsKey) private var sort = BoardSort.recent
+    @AppStorage(BoardSort.sessionsKey) private var sort = BoardSort.standard
     @State private var showsArchived = false
     @Environment(\.undoManager) private var undoManager
 

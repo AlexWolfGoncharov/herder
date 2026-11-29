@@ -41,7 +41,8 @@ extension ShownLists {
     var botsWaiting: Int { bots.map(\.waiting).reduce(0, +) }
 }
 
-/// The bots' conversations a search finds, a section a bot, the latest first: each task's title,
+/// The bots' conversations a search finds, a section a bot, the newest created first, as every
+/// task list is until the user sorts it otherwise (`BoardSort.standard`): each task's title,
 /// who wrote and where, and where it stands. The archived ones last, folded away until asked
 /// for. Archiving the open task opens the next.
 struct BotSessions: View {
@@ -55,10 +56,10 @@ struct BotSessions: View {
 
     var body: some View {
         let sections = groups.map { group in
-            (group: group, trees: Self.latest(TaskTree.trees(group.live).filter { $0.matches(query) }))
+            (group: group, trees: BoardSection.created(TaskTree.trees(group.live).filter { $0.matches(query) }))
         }
         .filter { !$0.trees.isEmpty }
-        let archived = Self.latest(groups.flatMap { TaskTree.trees($0.archived) }.filter { $0.matches(query) })
+        let archived = BoardSection.created(groups.flatMap { TaskTree.trees($0.archived) }.filter { $0.matches(query) })
         let rows = sections.flatMap(\.trees) + (showsArchived ? archived : [])
         List {
             if sections.isEmpty && archived.isEmpty {
@@ -117,11 +118,6 @@ struct BotSessions: View {
         .padding(.vertical, 10)
         .accessibilityLabel(showsArchived ? "Hide Archived" : "Show Archived")
         .taskListRow()
-    }
-
-    /// `trees`, the one that last did something first.
-    nonisolated static func latest(_ trees: [TaskTree]) -> [TaskTree] {
-        trees.sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
     }
 
     /// The Bots header's status: how many of the bots' tasks wait for you and work, then how

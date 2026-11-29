@@ -322,6 +322,35 @@ struct BoardTests {
         #expect(BoardSection.sections([], by: .name, now: Self.now).isEmpty)
     }
 
+    @Test @MainActor func everyTaskListStartsByCreationAndKeepsAChosenSort() {
+        #expect(BoardSort.standard == .created)
+        // The Board's and the session lists' menus read the same default, and a sort the user
+        // picked before stays theirs.
+        let defaults = UserDefaults(suiteName: "BoardTests.\(UUID())")!
+        let unset = AppStorage(wrappedValue: BoardSort.standard, BoardSort.sessionsKey, store: defaults)
+        #expect(unset.wrappedValue == .created)
+        defaults.set(BoardSort.recent.rawValue, forKey: BoardSort.boardKey)
+        let chosen = AppStorage(wrappedValue: BoardSort.standard, BoardSort.boardKey, store: defaults)
+        #expect(chosen.wrappedValue == .recent)
+
+        // A task that just did something stays below one created after it.
+        let older = task("01KDV2Q8000000000000000000", "Older, busy", hoursAgo: 0.1)
+        let newer = task("01KDXN4C000000000000000000", "Newer, quiet", hoursAgo: 30)
+        let sections = BoardSection.sections([older, newer], by: .standard, now: Self.now, calendar: Self.calendar)
+        #expect(sections.flatMap(\.trees).map(\.lead.title) == ["Newer, quiet", "Older, busy"])
+    }
+
+    @Test func listsWithoutASortMenuAndProjectSectionsAreNewestCreatedFirst() {
+        // Bots and the archived tasks have no sort menu; a Project section orders its own.
+        let older = task("01KDV2Q8000000000000000000", "Older, busy", hoursAgo: 0.1)
+        let newer = task("01KDXN4C000000000000000000", "Newer, quiet", hoursAgo: 30)
+        let loaded = task("01KDW00000000000000000000A", "Between, not loaded", hoursAgo: nil)
+        #expect(BoardSection.created([older, loaded, newer]).map(\.lead.title)
+            == ["Newer, quiet", "Between, not loaded", "Older, busy"])
+        let byProject = BoardSection.sections([older, newer], by: .project, now: Self.now, calendar: Self.calendar)
+        #expect(byProject.flatMap(\.trees).map(\.lead.title) == ["Newer, quiet", "Older, busy"])
+    }
+
     @Test func theBoardAndSessionListsOfferTheirOwnSorts() {
         #expect(BoardSort.board.map(\.title) == ["Recent", "Created", "Project"])
         #expect(BoardSort.sessions.map(\.title) == ["Recent", "Created", "Name"])
