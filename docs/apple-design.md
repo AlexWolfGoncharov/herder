@@ -947,6 +947,16 @@ Where it shows:
   signal is not good, its mark and word follow ("devbox ◌ Connecting…", "devbox ○ Offline",
   "devbox 🐢 Slow"); while it is good, nothing. The status line is a button: one tap opens the
   machine's **connection card**, a popover on the Mac and iPad, a medium sheet on a phone.
+- **Catching up** (`CatchingUpMark`, P26.35): back after a drop, a session the machine lists
+  events of that this device has yet to get (`SessionModel.catchingUp(to:)`: loaded, its last
+  seq behind the listed head) ends its status line with a mini spinner and "Catching up…" in
+  `Theme.secondary`, so the messages it missed arriving one by one read as a catch-up, not as
+  news. A task row (and a `SessionRow`) still catching up has the mini spinner alone, by its
+  age. Nothing else: no banner, no count. It shows once the session has been behind for a
+  second (`CatchingUpMark.delay`), so the moment between the machine listing a new event and
+  the event itself arriving never flickers, and goes the moment the session is current. Not
+  while the transcript says "Loading earlier messages" (P26.14), which already says it, nor for
+  a session not loaded yet, whose row shows what its machine lists.
 - **A sent message** (`DeliveryLine`, under its bubble, which stays dimmed until the session
   takes it): nothing for the first second, as almost every message is delivered by then; then
   "Sending…" with a small spinner; **✓ Delivered** once the machine has it and until the
@@ -1372,6 +1382,10 @@ iPhone layout fixes land in P7.21.
 | Terminal | `mac-session-terminal.png` | — |
 | New session | `mac-new-session.png` | `ios-new-session.png`, `ios-new-session-path.png` |
 | Narrow window | `mac-narrow.png` | — |
+
+`CatchingUpScreenshotTests` draws sessions catching up after a reconnect: the Mac's list pane
+beside the open one (`catching-up-mac.png`) and that session at an iPhone's width
+(`catching-up-iphone.png`).
 
 `FailureCardScreenshotTests` draws the auth card, under the "Needs sign-in" chip and a held
 message, at the Mac's transcript width and an iPhone's (`auth-card-mac.png`,

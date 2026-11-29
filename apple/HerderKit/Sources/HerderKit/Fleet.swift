@@ -317,6 +317,16 @@ public final class Fleet {
     /// Whether `key`'s transcript shows only its latest events, while the earlier ones load.
     func loadingEarlier(_ key: SessionKey) -> Bool { latest[key] != nil }
 
+    /// Whether `key`'s view says it is catching up: events it missed are on their way, and its
+    /// transcript is not already saying it loads the earlier ones. Observed as the session and
+    /// the heads its machine lists are.
+    func catchingUp(_ key: SessionKey) -> Bool {
+        guard latest[key] == nil, let model = boxes[key]?.model else { return false }
+        let head = liveMachines.first { $0.hostId == key.hostId }?.sessions
+            .first { $0.sessionId == key.sessionId }?.headSeq ?? 0
+        return model.catchingUp(to: head)
+    }
+
     /// Shows the end of `key` at once while its journal is still on its way. A session this
     /// device holds little of replays from its start, which takes minutes for a long one on a
     /// slow link, and its latest messages come last: they are asked for on their own, once,
