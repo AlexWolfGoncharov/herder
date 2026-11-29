@@ -12,11 +12,19 @@ import Testing
 @MainActor @Suite(.serialized) struct ChildRequestScreenshotTests {
     private static let lead = SessionKey(hostId: "studio", sessionId: "01KA00000000000000000000AA")
 
-    @Test(arguments: [("mac", 900.0), ("iphone", 390.0)])
-    func drawsTheBoardsNeedsYou(device: String, width: Double) async throws {
+    @Test func drawsTheBoardsNeedsYouOnTheIPhone() async throws {
         let fleet = try await sampleFleet()
         let board = BoardView(fleet: fleet, query: "").background(.ground)
-        try await shoot(board, size: CGSize(width: width, height: 760), named: "child-request-board-\(device).png")
+        try await shoot(board, size: CGSize(width: 390, height: 760), named: "child-request-board-iphone.png")
+    }
+
+    /// The Mac's Board as its window shows it, beside the sidebar.
+    @Test func drawsTheBoardsNeedsYouOnTheMac() async throws {
+        let fleet = try await sampleFleet()
+        let window = DesktopShell(fleet: fleet, sheet: .constant(nil), item: .constant(.board), pages: .constant(PageStack()),
+                                  session: .constant(nil), draft: .constant(nil), people: FleetPeople(fleet: fleet),
+                                  opened: { _ in }, perform: { _ in })
+        try await shoot(window, size: CGSize(width: 1100, height: 560), named: "child-request-board-mac.png")
     }
 
     @Test(arguments: [("mac", 900.0), ("iphone", 390.0)])
