@@ -260,11 +260,14 @@ private struct NeedsYou: View {
     let fleet: Fleet
     let selection: Binding<SessionKey?>?
     let query: String
+    /// How tall the Board is, Needs you and its tasks together.
+    let board: CGFloat
     @Environment(\.pageMargin) private var margin
     /// How tall the cards are together.
     @State private var height: CGFloat = 0
-    /// The most the cards take above the tasks: about two compact cards.
-    private static let tallest: CGFloat = 280
+    /// The most the cards take above the tasks: about two compact cards, and no more than a
+    /// third of the Board, so a short window still shows its tasks below.
+    private var tallest: CGFloat { min(280, board / 3) }
 
     /// Opens the asking session beside the Board, where there is a selection; else it is pushed.
     private var open: ((SessionKey) -> Void)? {
@@ -288,7 +291,7 @@ private struct NeedsYou: View {
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 }
-                .frame(height: min(height, Self.tallest))
+                .frame(height: min(height, tallest))
                 .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, margin)
@@ -309,6 +312,8 @@ struct BoardView: View {
     var query = ""
     @AppStorage(BoardSort.boardKey) private var sort = BoardSort.standard
     @State private var showsArchived = false
+    /// How tall the Board is, for Needs you to leave its tasks room.
+    @State private var height: CGFloat = 0
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
@@ -350,7 +355,10 @@ struct BoardView: View {
         .environment(\.defaultMinListRowHeight, 0)
         // Above the list, not in it: the Mac's list keeps its rows where they are as one is
         // added above them, and a request arriving would come in out of view.
-        .safeAreaInset(edge: .top, spacing: 0) { NeedsYou(fleet: fleet, selection: selection, query: query) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            NeedsYou(fleet: fleet, selection: selection, query: query, board: height)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         #if os(macOS)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity, alignment: .leading)

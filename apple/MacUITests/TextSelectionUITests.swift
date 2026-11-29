@@ -100,12 +100,31 @@ final class TextSelectionUITests: XCTestCase {
         // open another session. Click once the row stays put, until this session's title shows.
         for _ in 0..<3 where titles.count <= onBoard {
             settle(row)
+            scrollIntoView(row)
             row.click()
             _ = transcript.waitForExistence(timeout: 5)
             for _ in 0..<20 where titles.count <= onBoard { Thread.sleep(forTimeInterval: 0.25) }
         }
         XCTAssertGreaterThan(titles.count, onBoard, "\(session) did not open")
         XCTAssertTrue(transcript.waitForExistence(timeout: 15))
+    }
+
+    /// Scrolls the Board's tasks, as a hand does, until `row` shows whole in them: Needs you is
+    /// pinned above the tasks, and a row scrolled under it, or past the window's bottom, is not
+    /// where a click lands. Needs you leaves the tasks a good part of even a short window.
+    private func scrollIntoView(_ row: XCUIElement) {
+        let tasks = app.outlines.firstMatch
+        XCTAssertTrue(tasks.waitForExistence(timeout: 5), "the Board shows no tasks")
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(tasks.frame.height, window.height / 3, "Needs you leaves the Board's tasks no room")
+        for _ in 0..<40 {
+            let shown = tasks.frame
+            let frame = row.frame
+            if !frame.isEmpty, shown.contains(frame) { return }
+            // A row the list has not drawn yet is further down: the Board opens at its top.
+            tasks.scroll(byDeltaX: 0, deltaY: !frame.isEmpty && frame.minY < shown.minY ? 40 : -40)
+        }
+        XCTFail("the Board did not scroll to \(row.label)")
     }
 
     /// Waits, up to five seconds, until `element` stays where it is for half a second.
