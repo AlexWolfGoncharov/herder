@@ -220,6 +220,7 @@ async fn tunnel(endpoint: &str, hub_key: &str, key: Key, address: &str) -> Tunne
         preshared_key: None,
         endpoint: endpoint.to_owned(),
         addresses: vec![(address.parse().unwrap(), 32)],
+        persistent_keepalive: herder_wireguard::KEEPALIVE,
     })
     .await
     .unwrap()

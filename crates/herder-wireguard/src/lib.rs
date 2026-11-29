@@ -19,7 +19,7 @@ mod client;
 mod net;
 mod server;
 
-pub use client::{Tunnel, TunnelConfig};
+pub use client::{KEEPALIVE, Tunnel, TunnelConfig};
 pub use net::TcpStream;
 pub use server::{Accepted, Endpoint, Peer};
 pub use smoltcp::wire::IpCidr;

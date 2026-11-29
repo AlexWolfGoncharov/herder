@@ -1213,8 +1213,10 @@ impl Client {
     /// at once if it was silent for longer than its pings would have let it be (15 s on a
     /// good link in use, at most 30 s), else pinged and replaced if the daemon shows no sign
     /// of life for 5 s. One that runs through a hub moves to an address before the hub's
-    /// route that answers.
+    /// route that answers. Each WireGuard tunnel that is up moves to the network the system
+    /// routes now and handshakes again, first, so its connections are checked on that path.
     pub fn wake(&self) {
+        self.inner.tunnels.roam();
         for machine in self.lock().iter() {
             machine.wake();
         }

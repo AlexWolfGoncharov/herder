@@ -28,6 +28,7 @@ async fn tunnel(endpoint: &Endpoint, private_key: Key) -> Tunnel {
         preshared_key: None,
         endpoint: endpoint.local_addr().to_string(),
         addresses: vec![(IpAddr::V4(DEVICE), 32)],
+        persistent_keepalive: herder_wireguard::KEEPALIVE,
     })
     .await
     .unwrap()
