@@ -78,8 +78,9 @@ import Testing
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
-        // Past `CatchingUpMark.delay`, after which the marks show.
-        for _ in 0..<15 {
+        // Past `CatchingUpMark.delay` from when the list's rows appear, a moment after the
+        // header, after which the marks show.
+        for _ in 0..<30 {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(100))
         }
