@@ -10,7 +10,8 @@ final class WaitingTaskUITests: XCTestCase {
 
         let task = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Waiting for you, '")).firstMatch
         XCTAssertTrue(task.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["Allow"].exists)
+        // The Board's Needs you answers it in place too.
+        XCTAssertTrue(app.buttons["Allow"].exists)
         task.tap()
 
         // The session, with its approval pinned above the composer.
