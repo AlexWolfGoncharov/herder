@@ -84,7 +84,8 @@ enum TaskState: Hashable {
 }
 
 /// How a task list orders its tasks: the Board by Recent, Created or Project; a project's
-/// list and Chats by Recent, Created or Name.
+/// list and Chats by Recent, Created or Name. Created until the user picks another, on every
+/// device (`standard`).
 enum BoardSort: String, CaseIterable, Identifiable {
     /// By last activity, a section a day.
     case recent
@@ -101,6 +102,10 @@ enum BoardSort: String, CaseIterable, Identifiable {
     /// A project's list's and Chats' choices, and where they keep theirs.
     static let sessions: [BoardSort] = [.recent, .created, .name]
     static let sessionsKey = "sessionsSort"
+    /// Every task list's sort until the user picks one, on the Mac, iPad and iPhone alike: by
+    /// creation, so a task keeps its place while its sessions work rather than jumping to the
+    /// top with each turn. A choice the user made stays theirs.
+    static let standard = BoardSort.created
 
     var id: Self { self }
 
@@ -131,11 +136,11 @@ struct BoardSection: Hashable, Identifiable {
             return days(trees, at: \.created, now: now, calendar: calendar)
         case .project:
             return Dictionary(grouping: trees, by: \.project)
-                .map { BoardSection(title: $0.key.isEmpty ? "No project yet" : $0.key, trees: newest($0.value, at: \.lastActive)) }
+                .map { BoardSection(title: $0.key.isEmpty ? "No project yet" : $0.key, trees: created($0.value)) }
                 .sorted { $0.title.lowercased() < $1.title.lowercased() }
         case .name:
             guard !trees.isEmpty else { return [] }
-            let named = newest(trees, at: \.lastActive).sorted {
+            let named = created(trees).sorted {
                 $0.lead.title.localizedStandardCompare($1.lead.title) == .orderedAscending
             }
             return [BoardSection(title: "", trees: named)]
@@ -156,6 +161,10 @@ struct BoardSection: Hashable, Identifiable {
         }
         return sections
     }
+
+    /// `trees` newest created first: the order of the lists without a sort menu, Bots and the
+    /// archived tasks, and within a project's section.
+    static func created(_ trees: [TaskTree]) -> [TaskTree] { newest(trees, at: \.created) }
 
     /// `trees` newest first by `date`; ties, and trees without a date, newest created first.
     private static func newest(_ trees: [TaskTree], at date: (TaskTree) -> Date?) -> [TaskTree] {
@@ -234,14 +243,13 @@ extension Lists {
         (tasks + waitingBotTasks).filter { ![.archived, .moved].contains($0.lead.state) && $0.matches(query) }
     }
 
-    /// The tasks archived today a search finds, as Show Archived lists them: archiving is a
-    /// task's last activity.
+    /// The tasks archived today a search finds, as Show Archived lists them, newest created
+    /// first: archiving is a task's last activity.
     func archivedToday(matching query: String = "", now: Date = .now, calendar: Calendar = .current) -> [TaskTree] {
-        tasks.filter { tree in
+        BoardSection.created(tasks.filter { tree in
             tree.lead.state == .archived && tree.matches(query)
                 && tree.lastActive.map { calendar.isDate($0, inSameDayAs: now) } == true
-        }
-        .sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
+        })
     }
 }
 
@@ -254,7 +262,7 @@ struct BoardView: View {
     /// Where an opened task opens on iPad and the Mac; `nil` pushes it.
     var selection: Binding<SessionKey?>?
     var query = ""
-    @AppStorage(BoardSort.boardKey) private var sort = BoardSort.recent
+    @AppStorage(BoardSort.boardKey) private var sort = BoardSort.standard
     @State private var showsArchived = false
     @Environment(\.undoManager) private var undoManager
 
@@ -497,7 +505,7 @@ struct BoardSortMenu: View {
     init(_ choices: [BoardSort] = BoardSort.board, key: String = BoardSort.boardKey, inHeader: Bool = false) {
         self.choices = choices
         self.inHeader = inHeader
-        _sort = AppStorage(wrappedValue: .recent, key)
+        _sort = AppStorage(wrappedValue: BoardSort.standard, key)
     }
 
     var body: some View {

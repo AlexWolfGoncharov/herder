@@ -172,8 +172,9 @@ sessions run on more than one machine (`ProjectSessions.spansMachines`), then wh
 doing; a waiting dot replaces the old Needs you section.
 
 - **Sections** come from the sort menu (`BoardSortMenu(BoardSort.sessions)`, kept in
-  `sessionsSort`, apart from the Board's): Recent, the default, a section a day of last
-  activity; Created, a section a day of the top session's ULID; Name, one untitled run by title.
+  `sessionsSort`, apart from the Board's): Created, the default, a section a day of the top
+  session's ULID, newest first; Recent, a section a day of last activity; Name, one untitled
+  run by title.
 - **Archived · N** ends the list, collapsed; it opens to the archived tasks, dimmed, their circle
   filled.
 - **Archiving** works as on the Board: the circle, a swipe on iOS or the context menu archives
@@ -188,7 +189,8 @@ doing; a waiting dot replaces the old Needs you section.
 A bot is a way into chat, so Bots lives with Chats, as its own section, never mixed into your
 chats: on the Mac and iPad the sidebar's **Bots** row sits under Chats with a row per bot
 under it; on the iPhone it is the second switch of the Chats tab (Mine · Bots). It lists the
-conversations people started with the bots, a section a bot (§4.7's rows, the person and the
+conversations people started with the bots, a section a bot, newest created first (§4.7), not
+by activity (§4.7's rows, the person and the
 place in the activity line), counted by what waits for you.
 
 Its settings are one step in, not a section of their own: the pane's gear (the toolbar's on
@@ -653,6 +655,11 @@ fills the width on the Mac; on iPhone it opens from the foot of Hub. Screenshots
   (the Board's project, a project's machine and branch) · activity · "▸ N agents" line, and the
   age. A row opens its session into the selection on Mac and iPad, or pushes it on iPhone.
   `SessionRow` remains for the iPhone's Projects search results.
+- **Created order by default, on every device:** a task list's sort starts at Created
+  (`BoardSort.standard`), newest created first, on the Mac, iPad and iPhone alike, so a task
+  keeps its place while its sessions work instead of jumping to the top with each turn; a sort
+  the user picked stays, per device. The lists without a sort menu, Bots and the archived tasks,
+  and the tasks within a Project section, are in created order too (`BoardSection.created`).
 - **Search:** the pane's search field filters by title, branch, worktree, project, machine and
   PR number or title (`SessionSummary.matches`).
 
@@ -663,10 +670,11 @@ A task list you clear by archiving. On iPhone, a connection line ("1 machine con
 with the machines after it while one is not connected. With no machine paired it offers Add
 Machine.
 
-- **One list of top-level task trees,** sectioned by the day of their last activity (Today,
-  Yesterday, then the date; Earlier for a tree whose events have not loaded), newest first
-  (`BoardSection`). The sort menu (`BoardSortMenu`, kept in `boardSort`) offers Recent, the
-  default; Created, by the top session's ULID; and Project, a section a project. A child never
+- **One list of top-level task trees,** sectioned by the day their top session was created
+  (Today, Yesterday, then the date), newest first (`BoardSection`). The sort menu
+  (`BoardSortMenu`, kept in `boardSort`) offers Created, by the top session's ULID, the default
+  (§4.7); Recent, by the day of last activity (Earlier for a tree whose events have not loaded);
+  and Project, a section a project, each newest created first. A child never
   is a task of its own: "▸ N agents" on its task's line unfolds its herder children and provider
   agents under the row, each with the tree line, its provider's mark, its title and its own
   state glyph; tapping one opens it (a provider agent as its page). Which tasks are unfolded is
@@ -685,7 +693,7 @@ Machine.
   archives the top session, and with it the tree (the daemon archives children first). The row
   goes at once; the toast's Undo stays 5 s, and ⌘Z (the window's undo manager) undoes too.
   "Archived today · N" ends the list, with Show Archived listing the tasks archived today,
-  dimmed, their circle filled: it or a swipe brings one back.
+  newest created first, dimmed, their circle filled: it or a swipe brings one back.
 - **Mac keyboard:** J and K move the highlighted row, Return opens it beside the list, E
   archives it; a legend under the list says so.
 - **Search** keeps a tree when its top or any of its children matches.
