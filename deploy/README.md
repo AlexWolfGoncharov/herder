@@ -148,6 +148,20 @@ kubectl rollout status -n herder statefulset/herder-hub
 kubectl get -n herder service herder-hub   # the address hosts connect to
 ```
 
+Put that address in `public_addresses` in `hub.yaml`'s `daemon.toml` and apply it again. In
+a pod the hub advertises only its `public_addresses` (and its managed tunnel's), never the
+pod's own addresses, which no device outside the cluster reaches: without them it advertises
+nothing, and devices keep the addresses they were paired with.
+
+On the live hub (ConfigMap `herder-vault`), add it once; it takes effect when the hub next
+starts:
+
+```sh
+kubectl -n herder get configmap herder-vault -o json \
+  | jq '.data["daemon.toml"] |= sub("(?<l>listen = [^\n]*\n)"; "\(.l)public_addresses = [\"172.20.40.200:7447\"]\n")' \
+  | kubectl replace -f -
+```
+
 The manifest's NetworkPolicy lets the hub's pod reach only the cluster's DNS and the
 internet, never the LAN, the nodes or another pod, and lets in only its own ports. It needs
 a network plugin that enforces NetworkPolicy: k3s's does, unless started with

@@ -31,7 +31,9 @@
 //! TCP proxy or of a VPN, or the URL of a tunnel that unwraps HTTPS, such as a Cloudflare
 //! Tunnel's hostname. The daemon names them after its `listen` addresses in its hello,
 //! invites and claim links, and every device adds them to the machine's addresses on its
-//! next connection (`docs/public-access.md`). An owner sets them from the apps too.
+//! next connection (`docs/public-access.md`). An owner sets them from the apps too. In a
+//! Kubernetes pod the daemon names only these, not its `listen` addresses: the pod's own
+//! addresses are reached from inside the cluster only.
 //!
 //! ```toml
 //! public_addresses = ["home.example.net:7447", "wss://box.example.com"]

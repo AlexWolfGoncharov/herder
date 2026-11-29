@@ -355,9 +355,25 @@ pub fn request(data_dir: &Path, request: &Request) -> Result<Response> {
 }
 
 /// What the daemon tells other devices to reach it at: the addresses `listen` accepts on
-/// ([`addresses`]), then `public`, where they reach it from outside its networks.
+/// ([`addresses`]), then `public`, where they reach it from outside its networks. In a
+/// Kubernetes pod only `public`: the pod's own addresses are reached from inside the cluster
+/// only, and a device outside it would spend a timeout on each.
 pub(crate) fn advertised(listen: &[SocketAddr], public: &[String]) -> Vec<String> {
-    let mut all = addresses(listen);
+    advertised_from(listen, public, in_kubernetes())
+}
+
+/// Whether the daemon runs in a Kubernetes pod, which Kubernetes tells every container.
+fn in_kubernetes() -> bool {
+    std::env::var_os("KUBERNETES_SERVICE_HOST").is_some()
+}
+
+/// [`advertised`], `in_pod` or not.
+fn advertised_from(listen: &[SocketAddr], public: &[String], in_pod: bool) -> Vec<String> {
+    let mut all = if in_pod {
+        Vec::new()
+    } else {
+        addresses(listen)
+    };
     for address in public {
         if !all.contains(address) {
             all.push(address.clone());
@@ -447,6 +463,24 @@ fn interface_addresses(wildcard: SocketAddr) -> Vec<SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pod_advertises_only_its_public_addresses() {
+        let listen: Vec<SocketAddr> = ["0.0.0.0:7447", "10.42.3.196:7447"]
+            .iter()
+            .map(|addr| addr.parse().unwrap())
+            .collect();
+        let public = ["172.20.40.200:7447".to_owned()];
+        assert_eq!(
+            advertised_from(&listen, &public, true),
+            ["172.20.40.200:7447"]
+        );
+        assert!(advertised_from(&listen, &[], true).is_empty());
+        // Outside a pod its own addresses come first.
+        let anywhere = advertised_from(&listen, &public, false);
+        assert!(anywhere.contains(&"10.42.3.196:7447".to_owned()));
+        assert_eq!(anywhere.last().unwrap(), "172.20.40.200:7447");
+    }
 
     #[test]
     fn a_specific_bind_is_its_own_address() {

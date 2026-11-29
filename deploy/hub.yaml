@@ -6,7 +6,8 @@
 # Needs three Secrets first; see README.md: herder-hub-secrets (the secrets key),
 # herder-cliproxyapi (the proxy's management secret) and herder-cliproxyapi-tls (the proxy's
 # certificate). Replace cpa.example.com with the name hosts reach the proxy at, the one its
-# certificate is for, here and in hostAliases below.
+# certificate is for, here and in hostAliases below. Replace 192.0.2.10 with the address of
+# the herder-hub Service's load balancer.
 #
 # Replace the hub's image with the one you built from deploy/Containerfile.
 apiVersion: v1
@@ -20,6 +21,10 @@ data:
     mode = "hub"
     # One address or a list, e.g. ["127.0.0.1:7447", "10.0.0.4:7447"]; every interface here.
     listen = "0.0.0.0:7447"
+    # Where devices outside the cluster reach the hub: the herder-hub Service's load balancer
+    # address (`kubectl get -n herder service herder-hub`), or a name for it. In a pod the hub
+    # advertises only these, never the pod's own addresses, which only the cluster reaches.
+    public_addresses = ["192.0.2.10:7447"]
     # Where cloudflared delivers the connections that reach the hub's public hostname, so
     # apps and hosts reach it, and through it every host, from any network. Only cloudflared
     # may connect: the NetworkPolicy below sees to it. See README.md, "A public hostname".
