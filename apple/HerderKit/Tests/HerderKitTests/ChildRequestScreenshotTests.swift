@@ -15,7 +15,7 @@ import Testing
     @Test(arguments: [("mac", 900.0), ("iphone", 390.0)])
     func drawsTheBoardsNeedsYou(device: String, width: Double) async throws {
         let fleet = try await sampleFleet()
-        let board = NavigationStack { BoardView(fleet: fleet, query: "") }.background(.ground)
+        let board = BoardView(fleet: fleet, query: "").background(.ground)
         try await shoot(board, size: CGSize(width: width, height: 760), named: "child-request-board-\(device).png")
     }
 
