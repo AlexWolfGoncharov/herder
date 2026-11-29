@@ -160,8 +160,10 @@ struct MockIntegration: Identifiable, Hashable {
     let secrets: [String]
     /// Its settings, each a switch, as its page shows them.
     let settings: [(title: String, detail: String, on: Bool)]
-    let symbol: String
-    let tint: Color
+    /// Its logo, by its file in Resources/IntegrationLogos; `nil` for one without a company.
+    let logo: String?
+    /// The colour its logo's tile fills, as `0xRRGGBB`; `nil` for one without a company.
+    let brand: UInt32?
     var installed: IntegrationInstall?
 
     static func == (left: Self, right: Self) -> Bool { left.id == right.id && left.installed == right.installed }
@@ -199,7 +201,7 @@ enum MockIntegrations {
             settings: [("Answer in threads", "Each conversation stays in its own thread.", true),
                        ("Approvals in Slack", "People allowed to approve can do it from the message.", true),
                        ("Notify when a session finishes", "Posts a line in the thread it started from.", false)],
-            symbol: "number", tint: Theme.avatars[0],
+            logo: "slack", brand: 0x4A154B,
             installed: IntegrationInstall(
                 health: .healthy, machines: ["studio"], projects: ["api", "web"],
                 lastEvent: "Started a session in #web 4 min. ago", problem: nil,
@@ -213,7 +215,7 @@ enum MockIntegrations {
             scopes: ["Read and write messages to the bot", "Start chats, not project sessions, unless you pick projects"],
             secrets: ["TELEGRAM_BOT_TOKEN"],
             settings: [("Approvals in Telegram", "People allowed to approve can do it from the message.", false)],
-            symbol: "paperplane", tint: Theme.avatars[3],
+            logo: "telegram", brand: 0x26A5E4,
             installed: IntegrationInstall(
                 health: .needsYou, machines: ["laptop"], projects: [],
                 lastEvent: "Waiting for its first message", problem: ("Nobody is allowed to talk to it yet", "Add Person"),
@@ -228,7 +230,7 @@ enum MockIntegrations {
             settings: [("Start a session when an issue is labelled herder", "In the issue's project, on its default machine.", true),
                        ("Fix failing checks", "A failed check on a herder branch wakes its session.", true),
                        ("Comment the session's link on the PR", "", false)],
-            symbol: "chevron.left.forwardslash.chevron.right", tint: Theme.avatars[4],
+            logo: "github", brand: 0x181717,
             installed: IntegrationInstall(
                 health: .healthy, machines: ["hub"], projects: ["api", "web", "site"],
                 lastEvent: "Woke Fix flaky checkout test 12 min. ago", problem: nil,
@@ -242,7 +244,7 @@ enum MockIntegrations {
             scopes: ["Issues and events: read", "Releases: read"],
             secrets: ["SENTRY_TOKEN"],
             settings: [("Only in sessions of the picked projects", "", true)],
-            symbol: "waveform.path.ecg", tint: Theme.avatars[2],
+            logo: "sentry", brand: 0x362D59,
             installed: IntegrationInstall(
                 health: .failing, machines: ["studio", "devbox"], projects: ["api"],
                 lastEvent: "Refused: the token has expired", problem: ("The token has expired", "Replace Token"),
@@ -253,65 +255,88 @@ enum MockIntegrations {
             summary: "Assign an issue to herder and a session picks it up; agents update the issue as they go.",
             provides: [.triggers, .tools], place: .hub,
             scopes: ["Issues: read and write", "Webhooks to the hub", "Only the teams you pick"],
-            secrets: ["LINEAR_API_KEY"], settings: [], symbol: "line.3.diagonal", tint: Theme.avatars[0]),
+            secrets: ["LINEAR_API_KEY"], settings: [], logo: "linear", brand: 0x5E6AD2),
         MockIntegration(
             id: "com.atlassian.jira", name: "Jira", publisher: "Atlassian", trust: .verified, version: "0.4.1", category: .issues,
             summary: "Start sessions from Jira issues and keep their status in step.",
             provides: [.triggers, .tools], place: .hub,
             scopes: ["Issues: read and write", "Webhooks to the hub"],
-            secrets: ["JIRA_TOKEN"], settings: [], symbol: "square.stack.3d.up", tint: Theme.avatars[3]),
+            secrets: ["JIRA_TOKEN"], settings: [], logo: "jira", brand: 0x0052CC),
         MockIntegration(
             id: "sh.herder.discord", name: "Discord", publisher: "herder", trust: .builtIn, version: "0.1.0", category: .chat,
             summary: "A Discord bot for your sessions, in the servers and channels you pick.",
             provides: [.chat], place: .machine,
             scopes: ["Read and write messages where it is added"],
-            secrets: ["DISCORD_BOT_TOKEN"], settings: [], symbol: "gamecontroller", tint: Theme.avatars[5]),
+            secrets: ["DISCORD_BOT_TOKEN"], settings: [], logo: "discord", brand: 0x5865F2),
         MockIntegration(
             id: "com.microsoft.playwright", name: "Playwright", publisher: "Microsoft", trust: .verified, version: "0.0.41",
             category: .tools, summary: "A browser agents drive: open pages, click, take screenshots.",
             provides: [.tools], place: .sessions,
             scopes: ["Runs a browser on the machine", "Reaches any site the machine can"],
-            secrets: [], settings: [], symbol: "safari", tint: Theme.avatars[1]),
+            secrets: [], settings: [], logo: "playwright", brand: 0x2EAD33),
         MockIntegration(
             id: "com.figma.mcp", name: "Figma", publisher: "Figma", trust: .verified, version: "1.0.3", category: .tools,
             summary: "Agents read frames and design tokens to build what was drawn.",
             provides: [.tools, .skills], place: .sessions,
             scopes: ["Files you share with it: read"],
-            secrets: ["FIGMA_TOKEN"], settings: [], symbol: "paintpalette", tint: Theme.avatars[4]),
+            secrets: ["FIGMA_TOKEN"], settings: [], logo: "figma", brand: 0xF24E1E),
         MockIntegration(
             id: "dev.community.postgres", name: "Postgres", publisher: "pg-tools", trust: .community, version: "0.3.0",
             category: .tools, summary: "Read-only SQL against a database you name, for agents that debug data.",
             provides: [.tools], place: .sessions,
             scopes: ["Connects to the database in its secret", "Read-only queries"],
-            secrets: ["DATABASE_URL"], settings: [], symbol: "cylinder.split.1x2", tint: Theme.avatars[1]),
+            secrets: ["DATABASE_URL"], settings: [], logo: "postgresql", brand: 0x4169E1),
         MockIntegration(
             id: "com.pagerduty", name: "PagerDuty", publisher: "oncall-kit", trust: .community, version: "0.2.0",
             category: .monitoring, summary: "An incident opens a session with its alerts and runbook.",
             provides: [.triggers], place: .hub,
             scopes: ["Incidents: read", "Webhooks to the hub"],
-            secrets: ["PAGERDUTY_TOKEN"], settings: [], symbol: "bell.badge", tint: Theme.avatars[2]),
+            secrets: ["PAGERDUTY_TOKEN"], settings: [], logo: "pagerduty", brand: 0x06AC38),
         MockIntegration(
             id: "local.mcp", name: "Your own MCP server", publisher: "you", trust: .community, version: "—", category: .tools,
             summary: "Any MCP server by command or URL, as Add MCP Server does today.",
             provides: [.tools], place: .sessions,
-            scopes: ["Whatever the server does"], secrets: [], settings: [], symbol: "plus.square.dashed",
-            tint: Theme.avatars[5]),
+            scopes: ["Whatever the server does"], secrets: [], settings: [], logo: nil,
+            brand: nil),
     ]
 }
 
-/// An integration's tile: its symbol on its tint.
-struct IntegrationMark: View {
+/// An integration's tile: its company's logo, in white on the brand's colour, the same in light
+/// and dark mode; a neutral symbol for one without a company.
+struct IntegrationLogo: View {
     let integration: MockIntegration
     var size: CGFloat = 34
 
     var body: some View {
-        Image(systemName: integration.symbol)
-            .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(integration.tint, in: .rect(cornerRadius: size * 0.26))
-            .accessibilityHidden(true)
+        let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        Group {
+            if let picture = integration.logo.flatMap(Self.picture) {
+                Image(decorative: picture, scale: 1).resizable().renderingMode(.template).interpolation(.high)
+                    .scaledToFit()
+                    .padding(size * 0.2)
+            } else {
+                Image(systemName: "plus.square.dashed").font(.system(size: size * 0.45, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .background(integration.brand.map { Color(light: $0, dark: $0) } ?? Theme.avatars[5], in: shape)
+        // An edge, so the darkest brands (GitHub's) still read as a tile on the dark canvas.
+        .overlay(shape.strokeBorder(.white.opacity(0.12)))
+        .accessibilityHidden(true)
     }
+
+    /// The logo drawn once, as its SVG says, by the name of its file.
+    @MainActor static func picture(_ name: String) -> CGImage? {
+        if let cached = pictures[name] { return cached }
+        let picture = Bundle.module.url(forResource: name, withExtension: "svg", subdirectory: "IntegrationLogos")
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap(ProjectIconImage.picture)
+        pictures[name] = picture
+        return picture
+    }
+
+    @MainActor private static var pictures: [String: CGImage] = [:]
 }
 
 /// Says the screen is a mock, so a reviewer never mistakes it for the feature.
@@ -452,7 +477,7 @@ private struct InstalledRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                IntegrationMark(integration: integration)
+                IntegrationLogo(integration: integration)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(integration.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
                     Text(detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
@@ -492,7 +517,7 @@ private struct CatalogCard: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        IntegrationMark(integration: integration)
+                        IntegrationLogo(integration: integration)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(integration.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                                 .lineLimit(1)
@@ -546,7 +571,7 @@ struct IntegrationPage: View {
             chip: installed.map { StatusChip(text: $0.health.chip, urgency: $0.health.urgency) },
             status: "\(integration.trust.label) · \(integration.publisher) · v\(integration.version) · \(integration.place.label)"
         ) {
-            IntegrationMark(integration: integration, size: 40)
+            IntegrationLogo(integration: integration, size: 40)
         } actions: {
             if installed == nil {
                 PaneButton(title: "Install", symbol: "arrow.down.circle", prominent: true) {
@@ -715,6 +740,12 @@ struct InstallIntegrationSheet: View {
         SheetScaffold(title: installed ? "Configure \(name)" : "Install \(name)",
                       subtitle: integration.map { "\($0.trust.label) · \($0.publisher) · v\($0.version)" } ?? "",
                       hint: "Mock: nothing is installed. Secrets go to the hub, never to this device.") {
+            if let integration {
+                HStack(spacing: 12) {
+                    IntegrationLogo(integration: integration, size: 40)
+                    Text(integration.summary).font(.subheadline).foregroundStyle(Theme.secondary)
+                }
+            }
             MockNotice()
             if let integration {
                 NumberedStep(number: 1, title: "It will be able to") {
