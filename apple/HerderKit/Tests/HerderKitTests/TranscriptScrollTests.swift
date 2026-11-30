@@ -3,6 +3,7 @@ import Foundation
 import Herder
 @testable import HerderKit
 import Observation
+import OSLog
 import Synchronization
 import SwiftUI
 import Testing
@@ -85,6 +86,7 @@ final class TranscriptScrollTests {
     var script = Script("01A", host: "h")
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled],
                           backing: .buffered, defer: false)
+    let started = Date()
 
     init() throws {
         guard case .opened(let fleet) = Profile.open(at: temporaryProfile(), client: "test") else {
@@ -96,10 +98,10 @@ final class TranscriptScrollTests {
     @Test func aLongSessionOpensAtItsEndAndFollowsWhatComes() async throws {
         load()
         let scroll = try await open()
-        #expect(scroll.fromEnd < 1)
+        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
         #expect(scroll.top > 10_000)
         await reply(turn: "n1", words: 200)
-        #expect(scroll.fromEnd < 1)
+        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
     }
 
     @Test func aSessionOpenedAsItsHistoryLoadsStaysAtItsEnd() async throws {
@@ -107,7 +109,7 @@ final class TranscriptScrollTests {
         load()
         let scroll = try await open()
         #expect(scroll.top > 10_000)
-        #expect(scroll.fromEnd < 1)
+        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
     }
 
     @Test func scrolledUpTheReaderKeepsTheirPlaceAsOutputComes() async throws {
@@ -180,7 +182,7 @@ final class TranscriptScrollTests {
             load()
         }
         let scroll = try await open()
-        #expect(scroll.fromEnd < 1)
+        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
         for flick in 0..<8 {
             let before = scroll.top
             let moved = await Self.flick(scroll, up: true) { await expectDrawn(scroll, "mid-flick \(flick) up, \($0)") }
@@ -420,6 +422,17 @@ final class TranscriptScrollTests {
         await send(0, .ended)
         await settle(scroll)
         return sent
+    }
+
+    /// The transcript's log lines since this test began, its last 80: what the view did, for a
+    /// failure to tell. Other tests' transcripts log in the same process; theirs show too.
+    private func transcriptLog() -> String {
+        guard let store = try? OSLogStore(scope: .currentProcessIdentifier),
+              let entries = try? store.getEntries(at: store.position(date: started)) else { return "no transcript log" }
+        let lines = entries.compactMap { $0 as? OSLogEntryLog }
+            .filter { $0.subsystem == "sh.herder.Herder" && $0.category == "transcript" }
+            .map { "\($0.date.timeIntervalSince(started).formatted(.number.precision(.fractionLength(3)))) \($0.composedMessage)" }
+        return "transcript log:\n" + lines.suffix(80).joined(separator: "\n")
     }
 
     /// Runs the main loop until `done`, for up to 10 seconds.
