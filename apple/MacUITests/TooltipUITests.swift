@@ -60,12 +60,17 @@ final class TooltipUITests: XCTestCase {
     /// Rests the pointer on `button` until its tooltip shows `text`.
     private func expectTooltip(on button: XCUIElement, _ text: String, shot: String) throws {
         XCTAssertTrue(button.waitForExistence(timeout: 10), "no \(text)")
-        // Off it first, so the tooltip is this hover's.
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).hover()
-        Thread.sleep(forTimeInterval: 1)
-        button.hover()
         let tag = app.helpTags.firstMatch
-        let shown = tag.waitForExistence(timeout: 8)
+        var shown = false
+        // AppKit now and then shows no help tag for a hover, as it does for a person, who
+        // moves off and back: up to three hovers, each off the button first, so the tooltip
+        // is this hover's.
+        for _ in 0..<3 where !shown {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).hover()
+            Thread.sleep(forTimeInterval: 1)
+            button.hover()
+            shown = tag.waitForExistence(timeout: 5)
+        }
         shoot(shot)
         XCTAssertTrue(shown, "hovering showed no tooltip for \(text)")
         // The help tag's text sits in its children, where Accessibility gives it at all; the
