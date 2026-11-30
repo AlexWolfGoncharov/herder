@@ -523,6 +523,9 @@ private struct FollowsEnd: ViewModifier {
     @State private var handAt: ContinuousClock.Instant?
     /// Not observed: logging the scroll state redraws nothing.
     @State private var log = TranscriptLog()
+    /// Set only to take the view back to the content's end from past it, and cleared once the
+    /// view has moved: held, the scroll view took the view back to that offset as content came.
+    @State private var position = ScrollPosition()
 
     /// The reader's hand moved the transcript a moment ago. On the Mac a wheel's scroll phase
     /// can end before the view has moved, or as it moves with a block that comes: the move
@@ -531,12 +534,20 @@ private struct FollowsEnd: ViewModifier {
         handAt.map { ContinuousClock.now - $0 < .milliseconds(500) } ?? false
     }
 
+    /// Back to the content's end from past it, at the offset the geometry gives: the lazy stack
+    /// had just measured rows smaller, or folded a turn's rounds away, and a jump to the end
+    /// row then, mid-update, left it drawing nothing where it said the rows were.
+    private func clamp(to state: TranscriptScrollState) {
+        position.scrollTo(y: state.endOffset)
+    }
+
     private func toEnd() {
         proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
     }
 
     func body(content: Content) -> some View {
         content
+            .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
             // Anchored at the bottom, growth anywhere pushes what is read up; unanchored, the
@@ -566,6 +577,8 @@ private struct FollowsEnd: ViewModifier {
             }
             .onScrollGeometryChange(for: TranscriptScrollState.self, of: { TranscriptScrollState($0) }) { old, state in
                 log.geometry(state, blocks: blocks.count, key: key)
+                // A clamp has moved the view: let go of its offset.
+                if position.y != nil { position = ScrollPosition() }
                 guard !scrolling else { return }
                 let next = state.follow(from: old, follows: follows)
                 follows = next.follows
@@ -577,11 +590,8 @@ private struct FollowsEnd: ViewModifier {
                 case .clamp:
                     // Past the content's end, blank: what the owner's transcript did. Told, then
                     // mended.
-                    // Back by the end row, which is in view or next to it, so it lands exactly.
-                    // Not by a `ScrollPosition` set to the end's offset: the scroll view held that
-                    // offset and took the view back to it as the content grew, up from the end.
                     log.pastEnd(state, shrank: state.shrankFromUnder(old), blocks: blocks.count, key: key)
-                    toEnd()
+                    clamp(to: state)
                 }
             }
             .onChange(of: follows) { _, follows in

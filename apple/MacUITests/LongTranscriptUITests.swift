@@ -125,8 +125,8 @@ final class LongTranscriptUITests: XCTestCase {
         // The pill takes them back to the end, which follows again.
         pill.click()
         XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(lastRound().isHittable, "the arrow did not take the reader to the end")
+        XCTAssertTrue(shows(lastRound, within: 3), "the arrow did not take the reader to the end")
+        XCTAssertFalse(pill.exists, "the transcript left its end again")
         // The next test sends in the same session: not behind this turn.
         app.buttons["Interrupt"].firstMatch.click()
         XCTAssertTrue(app.buttons["Interrupt"].firstMatch.waitForNonExistence(timeout: 30), "the turn did not stop")
