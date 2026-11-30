@@ -38,7 +38,17 @@ final class LaunchPerfTests: PerfTestCase {
     func testOpenLongSession() {
         launch()
         settle()
-        let session = row("Load session 0 on big")
+        let title = "Load session 0 on big"
+        let session = row(title)
+        #if os(iOS)
+        // Newest created first, the loaded machine's sessions put this one last on the Board,
+        // under 60 others: found by its name, as a person finds an old session, rather than
+        // scrolled to.
+        let search = app.searchFields["Tasks"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "no search on the Board")
+        search.tap()
+        search.typeText(title)
+        #endif
         reveal(session)
         measured {
             press(session)
