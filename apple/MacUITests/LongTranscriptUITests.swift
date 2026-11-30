@@ -125,7 +125,10 @@ final class LongTranscriptUITests: XCTestCase {
         // The pill takes them back to the end, which follows again.
         pill.click()
         XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(shows(lastRound, within: 3), "the arrow did not take the reader to the end")
+        // At the end, the rounds stream in view and the arrow stays gone. Any round in view,
+        // not the last the query lists: the lazy stack lists a handful, in no set order, and a
+        // round comes every 200 ms, faster than they can be asked for one by one.
+        XCTAssertTrue(roundsShow(within: 5), "the arrow did not take the reader to the end")
         XCTAssertFalse(pill.exists, "the transcript left its end again")
         // The next test sends in the same session: not behind this turn.
         app.buttons["Interrupt"].firstMatch.click()
@@ -241,6 +244,19 @@ final class LongTranscriptUITests: XCTestCase {
         screenshot.name = name
         screenshot.lifetime = .keepAlways
         add(screenshot)
+    }
+
+    /// Whether a round shows between the transcript's top and the composer, within `seconds`.
+    private func roundsShow(within seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            let top = transcript.frame.minY, bottom = composer.frame.minY
+            if rounds.allElementsBoundByIndex.contains(where: { $0.frame.maxY > top && $0.frame.minY < bottom }) {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return false
     }
 
     private func shows(_ element: () -> XCUIElement, within seconds: TimeInterval) -> Bool {
