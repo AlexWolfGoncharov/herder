@@ -49,7 +49,7 @@ final class TranscriptScrollUITests: XCTestCase {
         if pill.waitForExistence(timeout: 1) { pill.tap() }
         for _ in 0..<2 {
             sleep(1)
-            let inView = Self.aRoundInView(rounds)
+            let inView = Self.aRoundInView(transcript)
             XCTAssertTrue(inView, "the end of the transcript is out of view")
             XCTAssertFalse(pill.exists, "the transcript left its end as rounds came")
         }
@@ -83,19 +83,32 @@ final class TranscriptScrollUITests: XCTestCase {
         pill.tap()
         XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
         sleep(1)
-        XCTAssertTrue(Self.aRoundInView(rounds), "the arrow did not take the reader to the end")
+        XCTAssertTrue(Self.aRoundInView(transcript), "the arrow did not take the reader to the end")
         XCTAssertFalse(pill.exists, "the transcript left its end again")
     }
 
-    /// Whether a round shows, within three seconds. Newest first: a round comes every 200 ms
-    /// and takes the one before up out of view, faster than the rounds, oldest first, could be
-    /// asked one by one; by the time the newest were asked, those in view had left it.
+    /// Whether a round shows in `transcript`, within ten seconds: from one snapshot of it at a
+    /// time. A round comes every 200 ms and takes the one before up out of view; the rounds
+    /// asked for one by one, near a second apiece on the simulator, were each answered for
+    /// another moment, and those in view had left it by the time they were asked.
     @MainActor
-    private static func aRoundInView(_ rounds: XCUIElementQuery) -> Bool {
-        let deadline = Date().addingTimeInterval(3)
+    private static func aRoundInView(_ transcript: XCUIElement) -> Bool {
+        let deadline = Date().addingTimeInterval(10)
         repeat {
-            if rounds.allElementsBoundByIndex.reversed().prefix(3).contains(where: \.isHittable) { return true }
+            if let snapshot = try? transcript.snapshot() {
+                let view = snapshot.frame
+                if rounds(in: snapshot).contains(where: { $0.frame.maxY > view.minY && $0.frame.minY < view.maxY }) {
+                    return true
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
         } while Date() < deadline
         return false
+    }
+
+    /// The rounds of work in `snapshot`.
+    private static func rounds(in snapshot: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        let round = snapshot.elementType == .textView && (snapshot.value as? String)?.hasPrefix("Round ") == true
+        return (round ? [snapshot] : []) + snapshot.children.flatMap { rounds(in: $0) }
     }
 }
