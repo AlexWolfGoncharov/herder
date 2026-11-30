@@ -521,6 +521,8 @@ private struct FollowsEnd: ViewModifier {
     @State private var scrolling = false
     /// When the reader's hand last moved the transcript: see `handJustMoved`.
     @State private var handAt: ContinuousClock.Instant?
+    /// When the transcript last moved itself, to the end or back from past it.
+    @State private var movedAt: ContinuousClock.Instant?
     /// Not observed: logging the scroll state redraws nothing.
     @State private var log = TranscriptLog()
     /// Set only to take the view back to the content's end from past it, and cleared once the
@@ -538,10 +540,12 @@ private struct FollowsEnd: ViewModifier {
     /// had just measured rows smaller, or folded a turn's rounds away, and a jump to the end
     /// row then, mid-update, left it drawing nothing where it said the rows were.
     private func clamp(to state: TranscriptScrollState) {
+        movedAt = .now
         position.scrollTo(y: state.endOffset)
     }
 
     private func toEnd() {
+        movedAt = .now
         proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
     }
 
@@ -587,7 +591,13 @@ private struct FollowsEnd: ViewModifier {
                 // A clamp has moved the view: let go of its offset.
                 if position.y != nil { position = ScrollPosition() }
                 guard !scrolling else { return }
-                let next = state.follow(from: old, follows: follows)
+                var next = state.follow(from: old, follows: follows)
+                // A move up and away from the end, a moment after the transcript moved itself, is
+                // that move landing on the stack's guess of its height, not the reader leaving:
+                // taken as theirs, a session opened short of its end and stayed there.
+                if follows && !next.follows, let movedAt, ContinuousClock.now - movedAt < .milliseconds(500) {
+                    next = TranscriptScrollState.Follow(follows: true, move: .toEnd)
+                }
                 follows = next.follows
                 switch next.move {
                 case .none: break
