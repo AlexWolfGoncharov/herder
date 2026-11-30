@@ -557,6 +557,13 @@ private struct FollowsEnd: ViewModifier {
                 let ids = ids.filter { $0 != TranscriptEnd.id }
                 top.id = ids.first
                 log.visible(ids, blocks: blocks.count, key: key)
+                // Blank at the end: the lazy stack guessed its content taller (as the composer
+                // grew a line, or a turn folded) and the bottom anchor took the view to where no
+                // row was laid out, for seconds, until the reader scrolled. The end row is laid
+                // out where a jump to it lands; after this update, not in the middle of it.
+                if follows && TranscriptScrollState.blank(visible: ids.count, blocks: blocks.count) {
+                    Task { @MainActor in toEnd() }
+                }
             }
             // The reader's hand on the transcript lets go of the end at once: anchored at the
             // bottom, each block that came as they dragged up the first points took them back
