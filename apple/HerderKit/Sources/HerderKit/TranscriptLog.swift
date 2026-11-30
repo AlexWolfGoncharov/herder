@@ -44,6 +44,9 @@ struct TranscriptScrollState: Equatable {
     /// content is shorter than the view.
     var endOffset: CGFloat { max(contentHeight + insetBottom - container.height, -insetTop) }
 
+    /// The view's bottom is above the content's end, by any whole point.
+    var shortOfEnd: Bool { offsetY < endOffset - 0.5 }
+
     /// The view lies past the content's end: blank, or showing only its last few points.
     var pastEnd: Bool { offsetY > endOffset + 1 }
 
@@ -102,7 +105,7 @@ struct TranscriptScrollState: Equatable {
         // At the end within the slack: a reader who follows it goes to it exactly. A jump to the
         // end row lands a point short of it.
         if atEnd(within: Self.endSlack) {
-            return Follow(follows: true, move: follows && offsetY < endOffset - 0.5 ? .exact : .none)
+            return Follow(follows: true, move: follows && shortOfEnd ? .exact : .none)
         }
         guard follows else { return Follow(follows: false, move: .none) }
         let up = offsetY < old.offsetY - Self.endSlack
