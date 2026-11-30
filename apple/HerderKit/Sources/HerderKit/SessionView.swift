@@ -577,7 +577,7 @@ private struct FollowsEnd: ViewModifier {
                 // row was laid out, for seconds, until the reader scrolled. The end row is laid
                 // out where a jump to it lands; after this update, not in the middle of it.
                 if follows && TranscriptScrollState.blank(visible: ids.count, blocks: blocks.count) {
-                    onMainRunLoop { toEnd() }
+                    Task { @MainActor in toEnd() }
                 }
             }
             // The reader's hand on the transcript lets go of the end at once: anchored at the
@@ -663,12 +663,11 @@ private struct FollowsEnd: ViewModifier {
     }
 }
 
-/// Runs `body` on a later turn of the main run loop, `delay` seconds from now: outside the
-/// layout update that asked for it. Not a main-actor `Task`, which waits behind every job queued
-/// on the main actor: in HerderKit's tests, whose windows lay out in a run loop each test runs,
-/// the transcript's mends came 20 s late, after the test had found the view still and short of
-/// its end.
-@MainActor private func onMainRunLoop(after delay: TimeInterval = 0, _ body: @escaping @MainActor () -> Void) {
+/// Runs `body` on the main run loop `delay` seconds from now. Not a main-actor `Task`, which
+/// waits behind every job queued on the main actor: in HerderKit's tests, whose windows lay out
+/// in a run loop each test runs, the check after a jump to the end came 20 s late, after the
+/// test had found the view still and short of its end.
+@MainActor private func onMainRunLoop(after delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
     let timer = Timer(timeInterval: delay, repeats: false) { _ in MainActor.assumeIsolated { body() } }
     RunLoop.main.add(timer, forMode: .common)
 }
