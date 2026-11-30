@@ -523,6 +523,8 @@ private struct FollowsEnd: ViewModifier {
     @State private var handAt: ContinuousClock.Instant?
     /// When the transcript last moved itself, to the end or back from past it.
     @State private var movedAt: ContinuousClock.Instant?
+    /// The last geometry, for `toEnd` to check where it landed. Not observed.
+    @State private var latest = LatestScrollState()
     /// Not observed: logging the scroll state redraws nothing.
     @State private var log = TranscriptLog()
     /// Set only to take the view back to the content's end from past it, and cleared once the
@@ -544,9 +546,18 @@ private struct FollowsEnd: ViewModifier {
         position.scrollTo(y: state.endOffset)
     }
 
+    /// To the end row; and if that lands short of the end, as it can on the stack's guess of
+    /// where the row is, with nothing resizing after to say so, to the end's offset a moment
+    /// later. A session opened 692 pt short of its end and stayed there.
     private func toEnd() {
         movedAt = .now
         proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard follows, !scrolling, let state = latest.state,
+                  !state.fits, !state.atEnd(within: TranscriptScrollState.endSlack) else { return }
+            clamp(to: state)
+        }
     }
 
     func body(content: Content) -> some View {
@@ -588,6 +599,7 @@ private struct FollowsEnd: ViewModifier {
             }
             .onScrollGeometryChange(for: TranscriptScrollState.self, of: { TranscriptScrollState($0) }) { old, state in
                 log.geometry(state, blocks: blocks.count, key: key)
+                latest.state = state
                 // A clamp has moved the view: let go of its offset.
                 if position.y != nil { position = ScrollPosition() }
                 guard !scrolling else { return }
@@ -649,6 +661,11 @@ private struct FollowsEnd: ViewModifier {
                 }
             }
     }
+}
+
+/// The transcript's last geometry, kept where reading it redraws nothing.
+@MainActor private final class LatestScrollState {
+    var state: TranscriptScrollState?
 }
 
 /// The transcript's last row: its bottom margin, under the last block by the stack's spacing.
