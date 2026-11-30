@@ -552,7 +552,10 @@ private struct FollowsEnd: ViewModifier {
             // down, and a session that streams never let them leave. They follow it again if
             // they let go at the end.
             .onScrollPhaseChange { _, phase, context in
-                let byReader = [ScrollPhase.tracking, .interacting, .decelerating].contains(phase)
+                // Not `tracking`, a finger resting on it before any scroll: a long press to
+                // select text is not the reader leaving the end, and the arrow it showed came up
+                // under the edit menu.
+                let byReader = [ScrollPhase.interacting, .decelerating].contains(phase)
                 if byReader || scrolling { handAt = .now }
                 log.phase(String(describing: phase), key: key)
                 if byReader && !scrolling { follows = false }

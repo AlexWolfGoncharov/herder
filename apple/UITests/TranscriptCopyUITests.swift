@@ -14,8 +14,7 @@ final class TranscriptCopyUITests: XCTestCase {
         let message = app.message("Run the tests.")
         XCTAssertTrue(message.waitForExistence(timeout: 10))
 
-        message.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).press(forDuration: 1)
-        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5), "a long press selected nothing")
+        XCTAssertTrue(longPress(message, until: app.menuItems["Copy"]), "a long press selected nothing")
         XCTAssertTrue(app.menuItems["Copy Message"].exists, "the edit menu does not copy the message")
         // The selection stays in the transcript: no menu of the whole message lifted out of it.
         XCTAssertTrue(message.isHittable)
@@ -34,9 +33,8 @@ final class TranscriptCopyUITests: XCTestCase {
         let message = app.message("Run the tests.")
         XCTAssertTrue(message.waitForExistence(timeout: 10))
 
-        message.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).press(forDuration: 1)
         let selectAll = app.menuItems["Select All"]
-        XCTAssertTrue(selectAll.waitForExistence(timeout: 5), "the edit menu cannot select the whole message")
+        XCTAssertTrue(longPress(message, until: selectAll), "the edit menu cannot select the whole message")
         selectAll.tap()
         let copy = app.menuItems["Copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
@@ -51,5 +49,23 @@ final class TranscriptCopyUITests: XCTestCase {
         XCTAssertEqual(composer.value as? String, "Run the tests.")
         // Cleared, so no draft is left for the next test.
         composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Run the tests.".count))
+    }
+
+    /// Long-presses `message` until the edit menu shows `item`: once the session has slid in
+    /// from the Board, which it is still doing when the message first exists, and up to three
+    /// times. A press during the push landed on a moving view and selected nothing.
+    @MainActor
+    private func longPress(_ message: XCUIElement, until item: XCUIElement) -> Bool {
+        var frame = message.frame
+        for _ in 0..<10 {
+            Thread.sleep(forTimeInterval: 0.3)
+            if message.isHittable && message.frame == frame { break }
+            frame = message.frame
+        }
+        for _ in 0..<3 {
+            message.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).press(forDuration: 1)
+            if item.waitForExistence(timeout: 3) { return true }
+        }
+        return false
     }
 }
