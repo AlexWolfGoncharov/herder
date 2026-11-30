@@ -81,21 +81,27 @@ struct TranscriptScrollState: Equatable {
     /// A view past the content's end goes back to it, exactly, whatever put it there: content
     /// that shrank from under it, the composer growing a line, or a jump to the end that landed
     /// on the stack's guess of its height. (A bounce past the end is the reader's hand, which
-    /// the view leaves alone while it scrolls: this is not asked then.) Otherwise only the
-    /// reader, or a jump to a block, moves the view while the content and the view keep their
-    /// size: they follow the end from there if they left it there. A resize (a block more, rows
-    /// measured again, the composer or the queue tray changing the view's height) is not the
-    /// reader: one that leaves a reader who follows short of the end takes them back to it,
-    /// where the scroll view's own anchor did not.
+    /// the view leaves alone while it scrolls: this is not asked then.)
+    ///
+    /// A reader who follows the end stops only by moving up: their scroll's phase says so
+    /// first, and a move up on a layout that kept its size is theirs too, from a wheel that
+    /// reports no phase. Anything else that leaves them short of the end takes them back to it:
+    /// a resize (a block more, rows measured again, the composer or the queue tray changing
+    /// the view's height), or a jump to the end that landed short, on the stack's guess, or
+    /// before the block just sent was laid out. Taken as the reader leaving, that landing let
+    /// go of the end on a send or the arrow, and the next block was left out of view.
+    ///
+    /// A reader who doesn't follow the end follows it again once they are at it.
     func follow(from old: Self, follows: Bool) -> Follow {
         // Nowhere to scroll: a session of a few lines, or the composer just let go of its
         // keyboard. Nothing moves the view, which would take the keyboard as it comes.
         if fits { return Follow(follows: true, move: .none) }
         if pastEnd { return Follow(follows: true, move: .clamp) }
+        if atEnd(within: Self.endSlack) { return Follow(follows: true, move: .none) }
+        guard follows else { return Follow(follows: false, move: .none) }
         let resized = contentHeight != old.contentHeight || container.height != old.container.height
-        guard resized else { return Follow(follows: atEnd(within: Self.endSlack), move: .none) }
-        if follows { return Follow(follows: true, move: atEnd(within: Self.endSlack) ? .none : .toEnd) }
-        return Follow(follows: atEnd(within: Self.endSlack), move: .none)
+        if !resized && offsetY < old.offsetY - Self.endSlack { return Follow(follows: false, move: .none) }
+        return Follow(follows: true, move: .toEnd)
     }
 
     /// Whether the reader follows the end, and where the view goes.

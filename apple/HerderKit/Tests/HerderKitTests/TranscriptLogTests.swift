@@ -94,6 +94,18 @@ struct TranscriptLogTests {
         #expect(state(offset: 4380).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
     }
 
+    /// A send or the arrow takes the reader to the end, and the jump lands short: on the
+    /// stack's guess of its height, or before the block just sent is laid out. It moved the
+    /// view down, or not at all, so it is not the reader leaving: on to the end, still
+    /// following. Taken as the reader, it let go of the end, and the turn's next block came
+    /// out of view, under the arrow.
+    @Test func aJumpToTheEndThatLandsShortGoesOnToIt() {
+        #expect(state(offset: 4206).follow(from: state(offset: 2000), follows: true) == .init(follows: true, move: .toEnd))
+        #expect(state(offset: 4206).follow(from: state(offset: 4205), follows: true) == .init(follows: true, move: .toEnd))
+        // A reader who left the end is not taken back by a move they didn't make either.
+        #expect(state(offset: 4206).follow(from: state(offset: 2000), follows: false) == .init(follows: false, move: .none))
+    }
+
     /// The composer grew a line and the view ended up past the end, on content and a view that
     /// then kept their size: back to the end, exactly, though nothing resized.
     @Test func aViewPastTheEndGoesBackToItWithoutAResize() {
