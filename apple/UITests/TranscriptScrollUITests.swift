@@ -38,11 +38,14 @@ final class TranscriptScrollUITests: XCTestCase {
         // The keyboard away, as a thumb puts it: down through it from the transcript's foot.
         // With it up, the transcript is a strip too narrow to tell its end by. The drag can
         // leave the end; the arrow takes the reader back.
-        if app.keyboards.firstMatch.exists {
+        // A loaded simulator can let a drag go by, or take seconds to put the keyboard away:
+        // up to three drags, each given ten seconds.
+        for _ in 0..<3 where app.keyboards.firstMatch.exists {
             transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 10)
         }
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard did not go")
         if pill.waitForExistence(timeout: 1) { pill.tap() }
         for _ in 0..<2 {
             sleep(1)
