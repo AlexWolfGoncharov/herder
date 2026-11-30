@@ -46,7 +46,7 @@ final class TranscriptScrollUITests: XCTestCase {
         if pill.waitForExistence(timeout: 1) { pill.tap() }
         for _ in 0..<2 {
             sleep(1)
-            let inView = rounds.allElementsBoundByIndex.contains { $0.isHittable }
+            let inView = Self.aRoundInView(rounds)
             XCTAssertTrue(inView, "the end of the transcript is out of view")
             XCTAssertFalse(pill.exists, "the transcript left its end as rounds came")
         }
@@ -80,7 +80,19 @@ final class TranscriptScrollUITests: XCTestCase {
         pill.tap()
         XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
         sleep(1)
-        XCTAssertTrue(rounds.allElementsBoundByIndex.contains { $0.isHittable }, "the arrow did not take the reader to the end")
+        XCTAssertTrue(Self.aRoundInView(rounds), "the arrow did not take the reader to the end")
         XCTAssertFalse(pill.exists, "the transcript left its end again")
+    }
+
+    /// Whether a round shows, within three seconds. Newest first: a round comes every 200 ms
+    /// and takes the one before up out of view, faster than the rounds, oldest first, could be
+    /// asked one by one; by the time the newest were asked, those in view had left it.
+    @MainActor
+    private static func aRoundInView(_ rounds: XCUIElementQuery) -> Bool {
+        let deadline = Date().addingTimeInterval(3)
+        repeat {
+            if rounds.allElementsBoundByIndex.reversed().prefix(3).contains(where: \.isHittable) { return true }
+        } while Date() < deadline
+        return false
     }
 }
