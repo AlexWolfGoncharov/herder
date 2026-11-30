@@ -115,7 +115,7 @@ struct TranscriptScrollState: Equatable {
         case none
         /// To the end row, which the lazy stack lays out where it lands.
         case toEnd
-        /// Back to `endOffset`, from past it.
+        /// Back to the end, from past it: logged as a regression signal, then `toEnd`.
         case clamp
     }
 

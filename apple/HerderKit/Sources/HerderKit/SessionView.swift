@@ -519,10 +519,6 @@ private struct FollowsEnd: ViewModifier {
     @Binding var follows: Bool
     /// The reader is scrolling: nothing moves the view under their hand.
     @State private var scrolling = false
-    /// Set only to take the view back to the content's end from past it.
-    @State private var position = ScrollPosition()
-    /// Which of two offsets half a point apart the last clamp went to; see `clamp`.
-    @State private var nudged = false
     /// Not observed: logging the scroll state redraws nothing.
     @State private var log = TranscriptLog()
 
@@ -530,17 +526,8 @@ private struct FollowsEnd: ViewModifier {
         proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
     }
 
-    /// Back to the content's end, at the offset the geometry gives, not the stack's guess. Every
-    /// other clamp goes half a point short of it: one to the same end as the last would set the
-    /// scroll position to the value it holds, which moves nothing.
-    private func clamp(to state: TranscriptScrollState) {
-        nudged.toggle()
-        position.scrollTo(y: state.endOffset - (nudged ? 0.5 : 0))
-    }
-
     func body(content: Content) -> some View {
         content
-            .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
             // Anchored at the bottom, growth anywhere pushes what is read up; unanchored, the
@@ -574,8 +561,11 @@ private struct FollowsEnd: ViewModifier {
                 case .clamp:
                     // Past the content's end, blank: what the owner's transcript did. Told, then
                     // mended.
+                    // Back by the end row, which is in view or next to it, so it lands exactly.
+                    // Not by a `ScrollPosition` set to the end's offset: the scroll view held that
+                    // offset and took the view back to it as the content grew, up from the end.
                     log.pastEnd(state, shrank: state.shrankFromUnder(old), blocks: blocks.count, key: key)
-                    clamp(to: state)
+                    toEnd()
                 }
             }
             .onChange(of: follows) { _, follows in
