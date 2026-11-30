@@ -83,13 +83,15 @@ struct TranscriptScrollState: Equatable {
     /// on the stack's guess of its height. (A bounce past the end is the reader's hand, which
     /// the view leaves alone while it scrolls: this is not asked then.)
     ///
-    /// A reader who follows the end stops only by moving up: their scroll's phase says so
-    /// first, and a move up on a layout that kept its size is theirs too, from a wheel that
-    /// reports no phase. Anything else that leaves them short of the end takes them back to it:
-    /// a resize (a block more, rows measured again, the composer or the queue tray changing
-    /// the view's height), or a jump to the end that landed short, on the stack's guess, or
-    /// before the block just sent was laid out. Taken as the reader leaving, that landing let
-    /// go of the end on a send or the arrow, and the next block was left out of view.
+    /// A reader who follows the end stops only by moving up, away from it: the view goes up
+    /// and its distance to the end grows. Their scroll's phase says so first, but on the Mac a
+    /// wheel's phase can end before the view moves, and the move often comes with a resize, as
+    /// the rows scrolled into view are measured or a round arrives; taken as a resize, it took
+    /// them back to the end. Anything else that leaves them short of the end takes them back
+    /// to it: a resize (a block more, rows measured again, the composer or the queue tray
+    /// changing the view's height), or a jump to the end that landed short, on the stack's
+    /// guess, or before the block just sent was laid out. Taken as the reader leaving, that
+    /// landing let go of the end on a send or the arrow, and the next block was left out of view.
     ///
     /// A reader who doesn't follow the end follows it again once they are at it.
     func follow(from old: Self, follows: Bool) -> Follow {
@@ -99,8 +101,9 @@ struct TranscriptScrollState: Equatable {
         if pastEnd { return Follow(follows: true, move: .clamp) }
         if atEnd(within: Self.endSlack) { return Follow(follows: true, move: .none) }
         guard follows else { return Follow(follows: false, move: .none) }
-        let resized = contentHeight != old.contentHeight || container.height != old.container.height
-        if !resized && offsetY < old.offsetY - Self.endSlack { return Follow(follows: false, move: .none) }
+        let up = offsetY < old.offsetY - Self.endSlack
+        let away = endOffset - offsetY > old.endOffset - old.offsetY + Self.endSlack
+        if up && away { return Follow(follows: false, move: .none) }
         return Follow(follows: true, move: .toEnd)
     }
 

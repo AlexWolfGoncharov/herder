@@ -92,6 +92,9 @@ struct TranscriptLogTests {
         #expect(state(offset: 4400).follow(from: state(offset: 2000), follows: false) == .init(follows: true, move: .none))
         // A few points up is up: the next block would otherwise take them back down.
         #expect(state(offset: 4380).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
+        // Up while a round comes, or the rows scrolled into view are measured: still the reader.
+        #expect(state(offset: 4300, content: 5300).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
+        #expect(state(offset: 4300, content: 4950).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
     }
 
     /// A send or the arrow takes the reader to the end, and the jump lands short: on the
