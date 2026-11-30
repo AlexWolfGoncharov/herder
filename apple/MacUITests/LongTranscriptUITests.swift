@@ -128,7 +128,7 @@ final class LongTranscriptUITests: XCTestCase {
         // At the end, the rounds stream in view and the arrow stays gone. Any round in view,
         // not the last the query lists: the lazy stack lists a handful, in no set order, and a
         // round comes every 200 ms, faster than they can be asked for one by one.
-        XCTAssertTrue(roundsShow(within: 5), "the arrow did not take the reader to the end")
+        XCTAssertTrue(roundsShow(within: 10), "the arrow did not take the reader to the end")
         XCTAssertFalse(pill.exists, "the transcript left its end again")
         // The next test sends in the same session: not behind this turn.
         app.buttons["Interrupt"].firstMatch.click()
@@ -247,16 +247,28 @@ final class LongTranscriptUITests: XCTestCase {
     }
 
     /// Whether a round shows between the transcript's top and the composer, within `seconds`.
+    /// From one snapshot of the transcript at a time: its rows asked for one by one, a second
+    /// apiece while rounds stream in five a second, each answered for another moment, and the
+    /// rows in view had left it by the time they were asked.
     private func roundsShow(within seconds: TimeInterval) -> Bool {
+        let bottom = composer.frame.minY
         let deadline = Date().addingTimeInterval(seconds)
         repeat {
-            let top = transcript.frame.minY, bottom = composer.frame.minY
-            if rounds.allElementsBoundByIndex.contains(where: { $0.frame.maxY > top && $0.frame.minY < bottom }) {
-                return true
+            if let snapshot = try? transcript.snapshot() {
+                let top = snapshot.frame.minY
+                if Self.rounds(in: snapshot).contains(where: { $0.frame.maxY > top && $0.frame.minY < bottom }) {
+                    return true
+                }
             }
             Thread.sleep(forTimeInterval: 0.1)
         } while Date() < deadline
         return false
+    }
+
+    /// The rounds of work in `snapshot`.
+    private static func rounds(in snapshot: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        let round = snapshot.elementType == .textView && (snapshot.value as? String)?.hasPrefix("Round ") == true
+        return (round ? [snapshot] : []) + snapshot.children.flatMap { rounds(in: $0) }
     }
 
     private func shows(_ element: () -> XCUIElement, within seconds: TimeInterval) -> Bool {
