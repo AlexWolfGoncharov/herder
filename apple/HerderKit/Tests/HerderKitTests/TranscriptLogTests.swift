@@ -110,6 +110,15 @@ struct TranscriptLogTests {
         #expect(state(offset: 4400).follow(from: state(offset: 4399), follows: true) == .init(follows: true, move: .none))
     }
 
+    /// Within the slack that counts as at the end, a view a point short is still short: the
+    /// check after a jump to the end left it there, a point above the transcript's last line.
+    @Test func aPointShortOfTheEndIsShortOfIt() {
+        #expect(state(offset: 4399).atEnd(within: TranscriptScrollState.endSlack))
+        #expect(state(offset: 4399).shortOfEnd)
+        #expect(!state(offset: 4400).shortOfEnd)
+        #expect(!state(offset: 4410).shortOfEnd)
+    }
+
     @Test func aJumpToTheEndThatLandsShortGoesOnToIt() {
         #expect(state(offset: 4206).follow(from: state(offset: 2000), follows: true) == .init(follows: true, move: .toEnd))
         #expect(state(offset: 4206).follow(from: state(offset: 4205), follows: true) == .init(follows: true, move: .toEnd))
