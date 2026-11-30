@@ -146,7 +146,9 @@ jobs:
   ios:
     name: ios (${{ matrix.shard }})
     needs: [key, bindings, ios-build]
-    if: ${{ !failure() && !cancelled() }}
+    # Only on the build's products. `!failure()` holds for a build GitHub cancelled (no macOS
+    # runner took it), and each shard then took a runner to fail on the missing artifact.
+    if: ${{ !cancelled() && needs.ios-build.result == 'success' }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
