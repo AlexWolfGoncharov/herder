@@ -31,7 +31,7 @@ final class TranscriptScrollUITests: XCTestCase {
         let rounds = app.textViews.matching(NSPredicate(format: "value BEGINSWITH 'Round '"))
         XCTAssertTrue(rounds.firstMatch.waitForExistence(timeout: 10))
 
-        // A turn of 300 rounds, 200 ms apart, a minute: at the end, following each as it comes.
+        // A turn of 900 rounds, 200 ms apart, three minutes: at the end, following each as it comes.
         composer.tap()
         composer.typeText("Stream rounds.")
         app.buttons["Send"].tap()

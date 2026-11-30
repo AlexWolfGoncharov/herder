@@ -22,8 +22,9 @@ final class LongTranscriptUITests: XCTestCase {
     private static let nextStep = "Next step."
     /// The same seven rounds, a second apart: what is sent meanwhile queues.
     private static let slowStep = "Next step, slowly."
-    /// 300 rounds, 200 ms apart: a minute, which the scrolling is done within, before the turn
-    /// ends and folds its rounds away.
+    /// 900 rounds, 200 ms apart: three minutes, which the scrolling is done within, before the
+    /// turn ends and folds its rounds away. On CI each small scroll takes seconds: twelve of
+    /// them outlasted a minute, and the fold moved what the test read.
     private static let stream = "Stream rounds."
 
     private var app: XCUIApplication!
@@ -127,7 +128,8 @@ final class LongTranscriptUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(lastRound().isHittable, "the arrow did not take the reader to the end")
         // The next test sends in the same session: not behind this turn.
-        XCTAssertTrue(app.buttons["Interrupt"].firstMatch.waitForNonExistence(timeout: 90), "the turn did not end")
+        app.buttons["Interrupt"].firstMatch.click()
+        XCTAssertTrue(app.buttons["Interrupt"].firstMatch.waitForNonExistence(timeout: 30), "the turn did not stop")
     }
 
     // MARK: Helpers
@@ -245,8 +247,11 @@ final class LongTranscriptUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(seconds)
         repeat {
             let element = element()
-            if element.exists && element.isHittable && element.frame.minY < composer.frame.minY
-                && element.frame.maxY > transcript.frame.minY {
+            // By its frame, not `isHittable`: a row just added, drawn at the end (the screenshot
+            // of a failure showed it there), stayed unhittable to Accessibility until a scroll.
+            // A row the lazy stack hasn't drawn has no element, so a blank view still fails.
+            let frame = element.exists ? element.frame : .zero
+            if !frame.isEmpty && frame.minY < composer.frame.minY && frame.maxY > transcript.frame.minY {
                 return true
             }
             Thread.sleep(forTimeInterval: 0.1)
