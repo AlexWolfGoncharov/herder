@@ -219,6 +219,11 @@ struct TranscriptScrollState: Equatable {
         Self.logger.notice("blocks \(old, privacy: .public)->\(new, privacy: .public) \(Self.name(key), privacy: .public) \(self.summary, privacy: .public)")
     }
 
+    /// The scroll view's phase: the reader's hand, or a scroll of the app's own.
+    func phase(_ phase: String, key: SessionKey) {
+        Self.logger.notice("phase=\(phase, privacy: .public) \(Self.name(key), privacy: .public) \(self.summary, privacy: .public)")
+    }
+
     func atEnd(_ atEnd: Bool, blocks: Int, key: SessionKey) {
         self.atEnd = atEnd
         self.blocks = blocks

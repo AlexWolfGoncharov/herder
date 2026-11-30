@@ -519,8 +519,17 @@ private struct FollowsEnd: ViewModifier {
     @Binding var follows: Bool
     /// The reader is scrolling: nothing moves the view under their hand.
     @State private var scrolling = false
+    /// When the reader's hand last moved the transcript: see `handJustMoved`.
+    @State private var handAt: ContinuousClock.Instant?
     /// Not observed: logging the scroll state redraws nothing.
     @State private var log = TranscriptLog()
+
+    /// The reader's hand moved the transcript a moment ago. On the Mac a wheel's scroll phase
+    /// can end before the view has moved, or as it moves with a block that comes: the move
+    /// short of the end that follows is still theirs, and going back to the end would undo it.
+    private var handJustMoved: Bool {
+        handAt.map { ContinuousClock.now - $0 < .milliseconds(500) } ?? false
+    }
 
     private func toEnd() {
         proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
@@ -544,6 +553,8 @@ private struct FollowsEnd: ViewModifier {
             // they let go at the end.
             .onScrollPhaseChange { _, phase, context in
                 let byReader = [ScrollPhase.tracking, .interacting, .decelerating].contains(phase)
+                if byReader || scrolling { handAt = .now }
+                log.phase(String(describing: phase), key: key)
                 if byReader && !scrolling { follows = false }
                 if !byReader && scrolling {
                     follows = TranscriptScrollState(context.geometry).atEnd(within: TranscriptScrollState.endSlack)
@@ -557,6 +568,8 @@ private struct FollowsEnd: ViewModifier {
                 follows = next.follows
                 switch next.move {
                 case .none: break
+                case .toEnd where handJustMoved:
+                    follows = false
                 case .toEnd: toEnd()
                 case .clamp:
                     // Past the content's end, blank: what the owner's transcript did. Told, then
