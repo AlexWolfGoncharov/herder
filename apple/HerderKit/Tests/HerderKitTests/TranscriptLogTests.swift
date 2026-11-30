@@ -92,6 +92,29 @@ struct TranscriptLogTests {
         #expect(state(offset: 4400).follow(from: state(offset: 2000), follows: false) == .init(follows: true, move: .none))
         // A few points up is up: the next block would otherwise take them back down.
         #expect(state(offset: 4380).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
+        // Up while a round comes, or the rows scrolled into view are measured: still the reader.
+        #expect(state(offset: 4300, content: 5300).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
+        #expect(state(offset: 4300, content: 4950).follow(from: state(offset: 4400), follows: true) == .init(follows: false, move: .none))
+    }
+
+    /// A send or the arrow takes the reader to the end, and the jump lands short: on the
+    /// stack's guess of its height, or before the block just sent is laid out. It moved the
+    /// view down, or not at all, so it is not the reader leaving: on to the end, still
+    /// following. Taken as the reader, it let go of the end, and the turn's next block came
+    /// out of view, under the arrow.
+    /// The end row's jump lands a point short of the end: a reader who follows it goes on to
+    /// it exactly; one who doesn't is left where they are.
+    @Test func aPointShortOfTheEndGoesToItExactly() {
+        #expect(state(offset: 4399).follow(from: state(offset: 4000), follows: true) == .init(follows: true, move: .exact))
+        #expect(state(offset: 4399).follow(from: state(offset: 4000), follows: false) == .init(follows: true, move: .none))
+        #expect(state(offset: 4400).follow(from: state(offset: 4399), follows: true) == .init(follows: true, move: .none))
+    }
+
+    @Test func aJumpToTheEndThatLandsShortGoesOnToIt() {
+        #expect(state(offset: 4206).follow(from: state(offset: 2000), follows: true) == .init(follows: true, move: .toEnd))
+        #expect(state(offset: 4206).follow(from: state(offset: 4205), follows: true) == .init(follows: true, move: .toEnd))
+        // A reader who left the end is not taken back by a move they didn't make either.
+        #expect(state(offset: 4206).follow(from: state(offset: 2000), follows: false) == .init(follows: false, move: .none))
     }
 
     /// The composer grew a line and the view ended up past the end, on content and a view that

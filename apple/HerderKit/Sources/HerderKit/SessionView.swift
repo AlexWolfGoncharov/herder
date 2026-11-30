@@ -519,23 +519,45 @@ private struct FollowsEnd: ViewModifier {
     @Binding var follows: Bool
     /// The reader is scrolling: nothing moves the view under their hand.
     @State private var scrolling = false
-    /// Set only to take the view back to the content's end from past it.
-    @State private var position = ScrollPosition()
-    /// Which of two offsets half a point apart the last clamp went to; see `clamp`.
-    @State private var nudged = false
+    /// When the reader's hand last moved the transcript: see `handJustMoved`.
+    @State private var handAt: ContinuousClock.Instant?
+    /// When the transcript last moved itself, to the end or back from past it.
+    @State private var movedAt: ContinuousClock.Instant?
+    /// The last geometry, for `toEnd` to check where it landed. Not observed.
+    @State private var latest = LatestScrollState()
     /// Not observed: logging the scroll state redraws nothing.
     @State private var log = TranscriptLog()
+    /// Set only to take the view back to the content's end from past it, and cleared once the
+    /// view has moved: held, the scroll view took the view back to that offset as content came.
+    @State private var position = ScrollPosition()
 
-    private func toEnd() {
-        proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
+    /// The reader's hand moved the transcript a moment ago. On the Mac a wheel's scroll phase
+    /// can end before the view has moved, or as it moves with a block that comes: the move
+    /// short of the end that follows is still theirs, and going back to the end would undo it.
+    private var handJustMoved: Bool {
+        handAt.map { ContinuousClock.now - $0 < .milliseconds(500) } ?? false
     }
 
-    /// Back to the content's end, at the offset the geometry gives, not the stack's guess. Every
-    /// other clamp goes half a point short of it: one to the same end as the last would set the
-    /// scroll position to the value it holds, which moves nothing.
+    /// Back to the content's end from past it, at the offset the geometry gives: the lazy stack
+    /// had just measured rows smaller, or folded a turn's rounds away, and a jump to the end
+    /// row then, mid-update, left it drawing nothing where it said the rows were.
     private func clamp(to state: TranscriptScrollState) {
-        nudged.toggle()
-        position.scrollTo(y: state.endOffset - (nudged ? 0.5 : 0))
+        movedAt = .now
+        position.scrollTo(y: state.endOffset)
+    }
+
+    /// To the end row; and if that lands short of the end, as it can on the stack's guess of
+    /// where the row is, with nothing resizing after to say so, to the end's offset a moment
+    /// later. A session opened 692 pt short of its end and stayed there.
+    private func toEnd() {
+        movedAt = .now
+        proxy.scrollTo(TranscriptEnd.id, anchor: .bottom)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard follows, !scrolling, let state = latest.state,
+                  !state.fits, !state.atEnd(within: TranscriptScrollState.endSlack) else { return }
+            clamp(to: state)
+        }
     }
 
     func body(content: Content) -> some View {
@@ -550,13 +572,25 @@ private struct FollowsEnd: ViewModifier {
                 let ids = ids.filter { $0 != TranscriptEnd.id }
                 top.id = ids.first
                 log.visible(ids, blocks: blocks.count, key: key)
+                // Blank at the end: the lazy stack guessed its content taller (as the composer
+                // grew a line, or a turn folded) and the bottom anchor took the view to where no
+                // row was laid out, for seconds, until the reader scrolled. The end row is laid
+                // out where a jump to it lands; after this update, not in the middle of it.
+                if follows && TranscriptScrollState.blank(visible: ids.count, blocks: blocks.count) {
+                    Task { @MainActor in toEnd() }
+                }
             }
             // The reader's hand on the transcript lets go of the end at once: anchored at the
             // bottom, each block that came as they dragged up the first points took them back
             // down, and a session that streams never let them leave. They follow it again if
             // they let go at the end.
             .onScrollPhaseChange { _, phase, context in
-                let byReader = [ScrollPhase.tracking, .interacting, .decelerating].contains(phase)
+                // Not `tracking`, a finger resting on it before any scroll: a long press to
+                // select text is not the reader leaving the end, and the arrow it showed came up
+                // under the edit menu.
+                let byReader = [ScrollPhase.interacting, .decelerating].contains(phase)
+                if byReader || scrolling { handAt = .now }
+                log.phase(String(describing: phase), key: key)
                 if byReader && !scrolling { follows = false }
                 if !byReader && scrolling {
                     follows = TranscriptScrollState(context.geometry).atEnd(within: TranscriptScrollState.endSlack)
@@ -565,12 +599,24 @@ private struct FollowsEnd: ViewModifier {
             }
             .onScrollGeometryChange(for: TranscriptScrollState.self, of: { TranscriptScrollState($0) }) { old, state in
                 log.geometry(state, blocks: blocks.count, key: key)
+                latest.state = state
+                // A clamp has moved the view: let go of its offset.
+                if position.y != nil { position = ScrollPosition() }
                 guard !scrolling else { return }
-                let next = state.follow(from: old, follows: follows)
+                var next = state.follow(from: old, follows: follows)
+                // A move up and away from the end, a moment after the transcript moved itself, is
+                // that move landing on the stack's guess of its height, not the reader leaving:
+                // taken as theirs, a session opened short of its end and stayed there.
+                if follows && !next.follows, let movedAt, ContinuousClock.now - movedAt < .milliseconds(500) {
+                    next = TranscriptScrollState.Follow(follows: true, move: .toEnd)
+                }
                 follows = next.follows
                 switch next.move {
                 case .none: break
+                case .toEnd where handJustMoved:
+                    follows = false
                 case .toEnd: toEnd()
+                case .exact: clamp(to: state)
                 case .clamp:
                     // Past the content's end, blank: what the owner's transcript did. Told, then
                     // mended.
@@ -615,6 +661,11 @@ private struct FollowsEnd: ViewModifier {
                 }
             }
     }
+}
+
+/// The transcript's last geometry, kept where reading it redraws nothing.
+@MainActor private final class LatestScrollState {
+    var state: TranscriptScrollState?
 }
 
 /// The transcript's last row: its bottom margin, under the last block by the stack's spacing.

@@ -121,7 +121,8 @@ const NEXT_STEP: &str = "Next step.";
 const KEEP_GOING: &str = "Keep going.";
 /// A turn of [`BUSY_ROUNDS`] rounds a second apart: prompts sent meanwhile queue behind it.
 const SLOW_STEP: &str = "Next step, slowly.";
-/// A turn of 300 rounds 200 ms apart, a minute of a session that streams.
+/// A turn of 900 rounds 200 ms apart, three minutes of a session that streams: long enough
+/// for a UI test's scrolling, on a runner where each scroll takes seconds, before it ends.
 const STREAM: &str = "Stream rounds.";
 
 /// The script each prompt plays, by account; other prompts get a short reply.
@@ -1726,7 +1727,27 @@ async fn run(
                     return false;
                 }
             }
-            Step::SleepMs(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+            // A turn that streams stops when interrupted, as a CLI's does, between its rounds.
+            Step::SleepMs(ms) => {
+                let sleep = tokio::time::sleep(Duration::from_millis(ms));
+                tokio::pin!(sleep);
+                loop {
+                    tokio::select! {
+                        () = &mut sleep => break,
+                        command = commands.recv() => match command {
+                            Some(AdapterCommand::Interrupt) => {
+                                let turn_id = turn_id.clone();
+                                return events
+                                    .send(AdapterEvent::TurnInterrupted { turn_id })
+                                    .await
+                                    .is_ok();
+                            }
+                            Some(AdapterCommand::Shutdown) | None => return false,
+                            Some(_) => {}
+                        },
+                    }
+                }
+            }
             Step::Write { path, text } => {
                 let path = cwd.join(path);
                 let written = path
@@ -1766,7 +1787,7 @@ fn script(dir: &Path, account: &str, text: &str, turn_id: &TurnId) -> Result<Vec
         NEXT_STEP => return Ok(work(turn_id, BUSY_ROUNDS, 0)),
         KEEP_GOING => return Ok(work(turn_id, 3600, 1000)),
         SLOW_STEP => return Ok(work(turn_id, BUSY_ROUNDS, 1000)),
-        STREAM => return Ok(work(turn_id, 300, 200)),
+        STREAM => return Ok(work(turn_id, 900, 200)),
         _ => {}
     }
     let Some((_, _, file)) = SCRIPTS

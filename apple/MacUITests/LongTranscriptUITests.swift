@@ -22,8 +22,9 @@ final class LongTranscriptUITests: XCTestCase {
     private static let nextStep = "Next step."
     /// The same seven rounds, a second apart: what is sent meanwhile queues.
     private static let slowStep = "Next step, slowly."
-    /// 300 rounds, 200 ms apart: a minute, which the scrolling is done within, before the turn
-    /// ends and folds its rounds away.
+    /// 900 rounds, 200 ms apart: three minutes, which the scrolling is done within, before the
+    /// turn ends and folds its rounds away. On CI each small scroll takes seconds: twelve of
+    /// them outlasted a minute, and the fold moved what the test read.
     private static let stream = "Stream rounds."
 
     private var app: XCUIApplication!
@@ -54,36 +55,36 @@ final class LongTranscriptUITests: XCTestCase {
         for i in 1...3 {
             let text = tagged("delivered \(i)")
             send(text)
-            expectEnd("delivered at the end, send \(i)", newest: message(text))
+            expectEnd("delivered at the end, send \(i)", inView: { self.shows(self.message(text), within: $0) })
         }
         for i in 1...3 {
             scrollUp()
             let text = tagged("delivered after scrolling up \(i)")
             send(text)
-            expectEnd("delivered after scrolling up, send \(i)", newest: message(text))
+            expectEnd("delivered after scrolling up, send \(i)", inView: { self.shows(self.message(text), within: $0) })
         }
         for i in 1...2 {
             // Many lines in the box, which collapses as it sends.
             let text = tagged("long \(i)") + String(repeating: " Cap the retries and persist before acking.", count: 20)
             send(text)
-            expectEnd("a long prompt, send \(i)", newest: message(text))
+            expectEnd("a long prompt, send \(i)", inView: { self.shows(self.message(text), within: $0) })
         }
         for i in 1...3 {
             send(Self.nextStep)
-            expectEnd("a turn of work at the end, send \(i)", newest: lastRound, afterTurn: true)
+            expectEnd("a turn of work at the end, send \(i)", inView: { self.shows(self.lastRound, within: $0) }, afterTurn: true)
         }
         for i in 1...2 {
             scrollUp()
             send(Self.nextStep)
-            expectEnd("a turn of work after scrolling up, send \(i)", newest: lastRound, afterTurn: true)
+            expectEnd("a turn of work after scrolling up, send \(i)", inView: { self.shows(self.lastRound, within: $0) }, afterTurn: true)
         }
         for i in 1...2 {
             send(Self.slowStep)
             let text = tagged("queued \(i)")
             send(text)
-            expectEnd("queued behind a turn, send \(i)", newest: roundInView)
+            expectEnd("queued behind a turn, send \(i)", inView: { self.roundsShow(within: $0) })
             // The turn ends and the queued prompt runs: back in the transcript, at its end.
-            expectEnd("queued behind a turn, run \(i)", newest: message(text), afterTurn: true)
+            expectEnd("queued behind a turn, run \(i)", inView: { self.shows(self.message(text), within: $0) }, afterTurn: true)
         }
     }
 
@@ -124,10 +125,14 @@ final class LongTranscriptUITests: XCTestCase {
         // The pill takes them back to the end, which follows again.
         pill.click()
         XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(lastRound().isHittable, "the arrow did not take the reader to the end")
+        // At the end, the rounds stream in view and the arrow stays gone. Any round in view,
+        // not the last the query lists: the lazy stack lists a handful, in no set order, and a
+        // round comes every 200 ms, faster than they can be asked for one by one.
+        XCTAssertTrue(roundsShow(within: 10), "the arrow did not take the reader to the end")
+        XCTAssertFalse(pill.exists, "the transcript left its end again")
         // The next test sends in the same session: not behind this turn.
-        XCTAssertTrue(app.buttons["Interrupt"].firstMatch.waitForNonExistence(timeout: 90), "the turn did not end")
+        app.buttons["Interrupt"].firstMatch.click()
+        XCTAssertTrue(app.buttons["Interrupt"].firstMatch.waitForNonExistence(timeout: 30), "the turn did not stop")
     }
 
     // MARK: Helpers
@@ -139,12 +144,6 @@ final class LongTranscriptUITests: XCTestCase {
     /// The newest round of work the transcript holds.
     private func lastRound() -> XCUIElement {
         rounds.element(boundBy: max(rounds.count - 1, 0))
-    }
-
-    /// A round of work in view, else the newest one: the transcript is not blank while the
-    /// turn runs, its prompt gone to the queue tray.
-    private func roundInView() -> XCUIElement {
-        rounds.allElementsBoundByIndex.last { $0.isHittable } ?? lastRound()
     }
 
     /// The message that says `text`.
@@ -207,26 +206,28 @@ final class LongTranscriptUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
     }
 
-    /// Fails unless `newest` shows in the transcript, above the composer, within three seconds
+    /// Fails unless `inView` finds the newest in the transcript, above the composer, within three seconds
     /// of the send (or, with `afterTurn`, of the turn running ending), without a scroll.
     /// On a failure, scrolls a little, as the owner did, and says whether that brought it back.
-    private func expectEnd(_ shape: String, newest: () -> XCUIElement, afterTurn: Bool = false) {
+    private func expectEnd(_ shape: String, inView: (TimeInterval) -> Bool, afterTurn: Bool = false) {
         if afterTurn {
             // The turn's Interrupt button goes as it ends, its queue run.
             _ = app.buttons["Interrupt"].firstMatch.waitForNonExistence(timeout: 30)
         }
-        if shows(newest, within: 3) {
+        if inView(3) {
             // The first send of each shape, to show what the reader saw.
             if shape.hasSuffix("send 1") { attachScreenshot(shape) }
             return
         }
-        let inView = app.textViews.allElementsBoundByIndex.filter { $0.isHittable && transcript.frame.intersects($0.frame) }
+        let texts = (try? transcript.snapshot()).map { snapshot in
+            Self.texts(in: snapshot).filter { $0.frame.intersects(snapshot.frame) }.count
+        } ?? 0
         attachScreenshot("\(shape), blank")
         transcript.scroll(byDeltaX: 0, deltaY: -10)
-        let afterScroll = shows(newest, within: 2)
+        let afterScroll = inView(2)
         XCTFail("""
             \(shape): the end of the transcript is not in view 3 s after the send \
-            (\(inView.isEmpty ? "blank: no text in view" : "\(inView.count) texts in view, not the newest")); \
+            (\(texts == 0 ? "blank: no text in view" : "\(texts) texts in view, not the newest")); \
             \(afterScroll ? "it shows after a scroll" : "not even after a scroll")
             """)
         // The next send starts from the end, as after the owner's scroll.
@@ -241,12 +242,46 @@ final class LongTranscriptUITests: XCTestCase {
         add(screenshot)
     }
 
+    /// Whether a round shows between the transcript's top and the composer, within `seconds`.
+    /// From one snapshot of the transcript at a time: its rows asked for one by one, a second
+    /// apiece while rounds stream in five a second, each answered for another moment, and the
+    /// rows in view had left it by the time they were asked.
+    private func roundsShow(within seconds: TimeInterval) -> Bool {
+        let bottom = composer.frame.minY
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            if let snapshot = try? transcript.snapshot() {
+                let top = snapshot.frame.minY
+                if Self.rounds(in: snapshot).contains(where: { $0.frame.maxY > top && $0.frame.minY < bottom }) {
+                    return true
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return false
+    }
+
+    /// The text views in `snapshot`.
+    private static func texts(in snapshot: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        (snapshot.elementType == .textView ? [snapshot] : []) + snapshot.children.flatMap { texts(in: $0) }
+    }
+
+    /// The rounds of work in `snapshot`.
+    private static func rounds(in snapshot: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        let round = snapshot.elementType == .textView && (snapshot.value as? String)?.hasPrefix("Round ") == true
+        return (round ? [snapshot] : []) + snapshot.children.flatMap { rounds(in: $0) }
+    }
+
     private func shows(_ element: () -> XCUIElement, within seconds: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         repeat {
-            let element = element()
-            if element.exists && element.isHittable && element.frame.minY < composer.frame.minY
-                && element.frame.maxY > transcript.frame.minY {
+            // By its frame, not `isHittable`: a row just added, drawn at the end (the screenshot
+            // of a failure showed it there), stayed unhittable to Accessibility until a scroll.
+            // A row the lazy stack hasn't drawn has no element, so a blank view still fails. From
+            // a snapshot: a row that scrolled away between asking whether it exists and where it
+            // is failed the test on XCUITest's own error.
+            let frame = (try? element().snapshot())?.frame ?? .zero
+            if !frame.isEmpty && frame.minY < composer.frame.minY && frame.maxY > transcript.frame.minY {
                 return true
             }
             Thread.sleep(forTimeInterval: 0.1)
