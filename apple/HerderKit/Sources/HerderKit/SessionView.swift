@@ -594,6 +594,7 @@ private struct FollowsEnd: ViewModifier {
                 case .toEnd where handJustMoved:
                     follows = false
                 case .toEnd: toEnd()
+                case .exact: clamp(to: state)
                 case .clamp:
                     // Past the content's end, blank: what the owner's transcript did. Told, then
                     // mended.

@@ -102,6 +102,14 @@ struct TranscriptLogTests {
     /// view down, or not at all, so it is not the reader leaving: on to the end, still
     /// following. Taken as the reader, it let go of the end, and the turn's next block came
     /// out of view, under the arrow.
+    /// The end row's jump lands a point short of the end: a reader who follows it goes on to
+    /// it exactly; one who doesn't is left where they are.
+    @Test func aPointShortOfTheEndGoesToItExactly() {
+        #expect(state(offset: 4399).follow(from: state(offset: 4000), follows: true) == .init(follows: true, move: .exact))
+        #expect(state(offset: 4399).follow(from: state(offset: 4000), follows: false) == .init(follows: true, move: .none))
+        #expect(state(offset: 4400).follow(from: state(offset: 4399), follows: true) == .init(follows: true, move: .none))
+    }
+
     @Test func aJumpToTheEndThatLandsShortGoesOnToIt() {
         #expect(state(offset: 4206).follow(from: state(offset: 2000), follows: true) == .init(follows: true, move: .toEnd))
         #expect(state(offset: 4206).follow(from: state(offset: 4205), follows: true) == .init(follows: true, move: .toEnd))

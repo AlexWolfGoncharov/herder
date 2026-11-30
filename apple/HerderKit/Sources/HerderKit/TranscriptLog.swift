@@ -99,7 +99,11 @@ struct TranscriptScrollState: Equatable {
         // keyboard. Nothing moves the view, which would take the keyboard as it comes.
         if fits { return Follow(follows: true, move: .none) }
         if pastEnd { return Follow(follows: true, move: .clamp) }
-        if atEnd(within: Self.endSlack) { return Follow(follows: true, move: .none) }
+        // At the end within the slack: a reader who follows it goes to it exactly. A jump to the
+        // end row lands a point short of it.
+        if atEnd(within: Self.endSlack) {
+            return Follow(follows: true, move: follows && offsetY < endOffset - 0.5 ? .exact : .none)
+        }
         guard follows else { return Follow(follows: false, move: .none) }
         let up = offsetY < old.offsetY - Self.endSlack
         let away = endOffset - offsetY > old.endOffset - old.offsetY + Self.endSlack
@@ -118,6 +122,8 @@ struct TranscriptScrollState: Equatable {
         case none
         /// To the end row, which the lazy stack lays out where it lands.
         case toEnd
+        /// From within a point or two of the end to `endOffset`, exactly.
+        case exact
         /// Back to `endOffset`, from past it.
         case clamp
     }
