@@ -117,6 +117,38 @@ struct FlakyConnectionTests {
         #expect(fleet.session(direct)?.loaded == true)
     }
 
+    /// An open session shows its latest events while its journal replays, which on a bad link
+    /// may not catch up for as long as the link stays bad: a prompt sent meanwhile shows in the
+    /// transcript, as on its way, throughout the replay, as it did not on 2026-12-01.
+    @Test func aPromptSentWhileTheLatestEventsShowStaysInTheTranscript() async throws {
+        let fleet = try openFleet()
+        list([devbox(), hub()], on: fleet)
+        let events = journal(more: 4)
+        // The journal has replayed as far as its start; the latest events came on their own.
+        fleet.applyForTesting(SessionUpdate(events: Array(events.prefix(2)), streaming: []), to: direct)
+        fleet.watch(direct)
+        fleet.showLatest(Array(events.suffix(3)), of: direct)
+        #expect(fleet.loadingEarlier(direct))
+        let shows = {
+            fleet.transcript(direct).contains { block in
+                if case .user(_, "And the changelog", _, .some, _, _) = block { true } else { false }
+            }
+        }
+
+        await fleet.submit("And the changelog", to: direct)
+        #expect(shows())
+
+        // More of the journal replays, still short of the latest events.
+        #expect(await fleet.receive(SessionUpdate(events: Array(events[2..<5]), streaming: []), for: direct))
+        #expect(fleet.loadingEarlier(direct))
+        #expect(shows())
+
+        // The replay reaches them: the session's own transcript shows the prompt still.
+        #expect(await fleet.receive(SessionUpdate(events: Array(events.dropFirst(5)), streaming: []), for: direct))
+        #expect(!fleet.loadingEarlier(direct))
+        #expect(shows())
+    }
+
     /// A message sent from the host's copy shows on whichever copy the open session moves to,
     /// as the connections drop and come back, until the copy shown has journaled it.
     @Test func aSentMessageMovesWithTheCopyShown() async throws {

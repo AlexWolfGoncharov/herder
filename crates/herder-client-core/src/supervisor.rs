@@ -42,9 +42,19 @@
 //! often once idle ([`ping_interval`]); each ping carries a fresh payload, so its pong gives
 //! the round trip, and a ping still unanswered when the next one is due counts as a missed
 //! pong and is not followed by another. A connection whose daemon shows no sign of life
-//! within its silence limit of a ping is lost. What the user asks of a connection, a command
-//! or a session, probes it as a wake does: a dead one is found a silence limit after it is
-//! asked, not only at its next ping.
+//! within its silence limit of a ping may be dead. What the user asks of a connection, a
+//! command or a session, probes it as a wake does: a dead one is found a silence limit after
+//! it is asked, not only at its next ping.
+//!
+//! A connection that may be dead is not torn down: on a bad link one that stalls for seconds
+//! is still there after, and the one that replaced it had to be made, greeted and caught up
+//! over the same link, to stall in turn. A new connection is raced beside it (make before
+//! break), and the old one carries on until the new one has said hello: then the new one takes
+//! over, and every command still unanswered is resent on it with its id, which the daemon
+//! applies once. If the old one shows life first the race is dropped. While the race goes
+//! on for longer than [`QUIET`], the machine shows it is connecting; a race that fails is
+//! tried again after a backoff, the old connection kept all the while. Only a connection that
+//! ends, or is given up for a reason of the client's, is replaced the way it was before.
 //!
 //! The silence limit follows the round trips the connection's pongs measured: a few of the
 //! slowest recent ones, never less than [`SILENCE_FLOOR`], what a good link is held to, nor
@@ -130,9 +140,11 @@ const DEFLATED: std::ops::Range<usize> = 512..(1 << 20);
 /// of one uncompressed message.
 const INFLATE_LIMIT: usize = 64 << 20;
 
-/// Time a daemon that was reached gets to answer a hello, which it does at once. The other
-/// addresses that were reached wait for it, so it is short.
-const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time a daemon that was reached gets to answer a hello, which it does at once: a round trip,
+/// which on a bad link takes seconds. The other addresses that were reached wait for it. Five
+/// seconds dropped connections whose hello the daemon had taken, and begun to replay for, on
+/// links whose round trips reached 10 s and more.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Head start each address gets over the next one when connecting; one that fails sooner
 /// starts the next at once.
@@ -177,11 +189,10 @@ const IDLE_AFTER: Duration = Duration::from_secs(60);
 const IDLE_PING_INTERVAL: Duration = Duration::from_secs(25);
 
 /// Least silence after a ping or a probe (which a wake and what the user asks for send) after
-/// which a connection is considered dead, though TCP has not noticed yet. Any byte the daemon
-/// sends or takes ends the silence, so a slow link that carries something is kept; one that
-/// carries nothing for this long is quicker replaced than waited for, and replacing it shows
-/// nowhere ([`QUIET`]). A link whose round trips take longer gets [`SILENCE_ROUND_TRIPS`] of
-/// its slowest.
+/// which a connection may be dead, though TCP has not noticed yet: a new one is raced beside
+/// it, and it is kept until that one is up, or shows life again first. Any byte the daemon
+/// sends or takes ends the silence. A link whose round trips take longer gets
+/// [`SILENCE_ROUND_TRIPS`] of its slowest.
 const SILENCE_FLOOR: Duration = Duration::from_secs(5);
 
 /// How many of its slowest recent round trips a connection gets to show a sign of life: the
@@ -1365,6 +1376,23 @@ impl Supervisor {
         self.lock().hidden = Some(ConnectionState::Disconnected { error });
     }
 
+    /// The connection went silent and a new one is being raced beside it for longer than
+    /// [`QUIET`] (`true`): the machine shows it is connecting, with what the connection
+    /// brought, until it answers again (`false`) or the new one takes over.
+    fn stalled(&self, stalled: bool) {
+        let mut state = self.lock();
+        if state.hidden.is_some() {
+            return;
+        }
+        state.connection = Some(if stalled {
+            ConnectionState::Connecting
+        } else {
+            ConnectionState::Connected
+        });
+        drop(state);
+        self.notify();
+    }
+
     /// Shows the connection as it is, if the machine still showed one that was lost.
     fn reveal(&self) {
         let hidden = self.lock().hidden.take();
@@ -1789,9 +1817,9 @@ impl Ops {
 enum Ended {
     Stopped,
     Lost(String),
-    /// A probe found it dead; reconnect without a backoff, unless connections keep ending
-    /// young.
-    Replaced(String),
+    /// It went silent, and the new connection raced beside it said hello: that one takes
+    /// over.
+    Replaced(String, Box<Connected>),
     /// Given up for a reason that says nothing of how the connection worked, as for an
     /// address that comes first or a suspension it was silent through; reconnect without a
     /// backoff.
@@ -1807,7 +1835,7 @@ impl Ended {
         match self {
             Self::Stopped => None,
             Self::Lost(_) => Some("lost"),
-            Self::Replaced(_) => Some("dead"),
+            Self::Replaced(..) => Some("dead"),
             Self::Dropped(_) => Some("dropped"),
             Self::Reconnect(_) => Some("asked"),
         }
@@ -1817,25 +1845,28 @@ impl Ended {
     fn said(&self) -> &str {
         match self {
             Self::Stopped => "the client stopped",
-            Self::Lost(error) | Self::Replaced(error) | Self::Dropped(error) => error,
+            Self::Lost(error) | Self::Replaced(error, _) | Self::Dropped(error) => error,
             Self::Reconnect(_) => "reconnecting, as asked",
         }
     }
 }
 
-/// How long to wait before the next connection, after one that was lost (`replaced`: found
-/// dead by a probe) as the latest of `flaps` in a row that ended young; zero for none.
+/// How long to wait before the next connection, after one that was lost as the latest of
+/// `flaps` in a row that ended young.
 ///
-/// A connection that worked, and the first that did not, are replaced as fast as ever: at
-/// once after a probe, else after the shortest backoff. From the second in a row on, the
-/// wait doubles from a second or two up to [`BACKOFF_CAP`].
-fn flap_wait(flaps: u32, replaced: bool) -> Duration {
+/// A connection that worked, and the first that did not, are replaced as fast as ever, after
+/// the shortest backoff. From the second in a row on, the wait doubles from a second or two
+/// up to [`BACKOFF_CAP`].
+fn flap_wait(flaps: u32) -> Duration {
     match flaps {
-        0 | 1 if replaced => Duration::ZERO,
         0 | 1 => backoff(0, BACKOFF_CAP),
         flaps => backoff(flaps.saturating_add(1), BACKOFF_CAP),
     }
 }
+
+/// A connection that said hello: the WebSocket, the daemon's hello, the address and how long
+/// it took.
+type Connected = (Ws, ServerHello, String, Timing);
 
 async fn run(supervisor: Arc<Supervisor>, device: DeviceKey, ops: mpsc::UnboundedReceiver<Op>) {
     let mut ops = Ops {
@@ -1879,12 +1910,16 @@ async fn run(supervisor: Arc<Supervisor>, device: DeviceKey, ops: mpsc::Unbounde
         let via = supervisor.via();
         async move { connect(&addresses, &saved.fingerprint, device, hello, &turn, &via).await }
     };
+    // A connection raced beside one that went silent, which takes over from it.
+    let mut handed: Option<Box<Connected>> = None;
     'connection: loop {
         supervisor.set_connection(ConnectionState::Connecting);
         // Since when the client has been connecting, as the user sees it: from a wake out of
         // the background, if one came meanwhile, as the OS may have frozen the app before it.
         let mut connecting = Instant::now();
-        let connected = {
+        let connected = if let Some(connected) = handed.take() {
+            Ok(*connected)
+        } else {
             // The races under way; the first connection any of them makes is taken.
             let mut races = FuturesUnordered::new();
             let turn = Turn::default();
@@ -1999,6 +2034,7 @@ async fn run(supervisor: Arc<Supervisor>, device: DeviceKey, ops: mpsc::Unbounde
                     &mut pending,
                     &mut syncs,
                     &mut suspended,
+                    &|| dial(&Turn::default()),
                 )
                 .await;
                 save_in_background(&supervisor);
@@ -2018,21 +2054,20 @@ async fn run(supervisor: Arc<Supervisor>, device: DeviceKey, ops: mpsc::Unbounde
                         ],
                     );
                 }
+                // What ends in the background says little of the network the app comes back
+                // to.
+                let young = !suspended && made.elapsed() < STEADY;
                 let wait = match ended {
                     Ended::Stopped => return,
-                    Ended::Lost(_) | Ended::Replaced(_) => {
-                        // What ends in the background says little of the network the app
-                        // comes back to.
-                        flaps = if !suspended && made.elapsed() < STEADY {
-                            flaps.saturating_add(1)
-                        } else {
-                            0
-                        };
-                        let wait = flap_wait(flaps, matches!(ended, Ended::Replaced(_)));
-                        if !wait.is_zero() {
-                            attempt = 1;
-                        }
-                        wait
+                    Ended::Lost(_) => {
+                        flaps = if young { flaps.saturating_add(1) } else { 0 };
+                        attempt = 1;
+                        flap_wait(flaps)
+                    }
+                    Ended::Replaced(_, connected) => {
+                        flaps = if young { flaps.saturating_add(1) } else { 0 };
+                        handed = Some(connected);
+                        Duration::ZERO
                     }
                     Ended::Dropped(_) => Duration::ZERO,
                     Ended::Reconnect(reply) => {
@@ -2165,14 +2200,16 @@ fn save_in_background(supervisor: &Arc<Supervisor>) {
 }
 
 /// Runs a connection until it fails or `stop`, then tells the daemon why it ended. With
-/// `deflate`, the daemon's hello said it reads compressed messages.
-async fn serve(
+/// `deflate`, the daemon's hello said it reads compressed messages. `redial` races a new
+/// connection beside it, should it go silent.
+async fn serve<R: Future<Output = Result<Connected, Failed>>>(
     supervisor: &Arc<Supervisor>,
     (ws, deflate): (Ws, bool),
     ops: &mut Ops,
     pending: &mut Vec<Pending>,
     syncs: &mut HashMap<String, oneshot::Sender<()>>,
     suspended: &mut bool,
+    redial: &impl Fn() -> R,
 ) -> Ended {
     let alive = ws.get_ref().get_ref().0.alive.clone();
     let (sink, stream) = ws.split();
@@ -2189,9 +2226,9 @@ async fn serve(
         &mut link,
         writing.as_mut(),
         ops,
-        pending,
-        syncs,
+        (pending, syncs),
         suspended,
+        redial,
     )
     .await;
     // Said beside whatever comes next: a connection that is dead takes no close frame, and
@@ -2224,15 +2261,16 @@ struct Link {
     outgoing: mpsc::UnboundedSender<Message>,
 }
 
-/// Runs a connection until it fails or `stop`.
-async fn converse(
+/// Runs a connection until it fails, `stop`, or a connection `redial` raced beside it once it
+/// went silent takes over.
+async fn converse<R: Future<Output = Result<Connected, Failed>>>(
     supervisor: &Arc<Supervisor>,
     link: &mut Link,
     mut writing: Pin<&mut impl Future<Output = String>>,
     ops: &mut Ops,
-    pending: &mut Vec<Pending>,
-    syncs: &mut HashMap<String, oneshot::Sender<()>>,
+    (pending, syncs): (&mut Vec<Pending>, &mut HashMap<String, oneshot::Sender<()>>),
     suspended: &mut bool,
+    redial: &impl Fn() -> R,
 ) -> Ended {
     let Link {
         alive,
@@ -2288,10 +2326,34 @@ async fn converse(
     // A connection to an address before this one's, which a wake starts; once one answers,
     // this connection is replaced to move there.
     let mut better: Option<BoxFuture<'static, Result<String, String>>> = None;
+    // Once the daemon was silent past its limit: since when, and why it may be dead. Over
+    // as soon as it shows life again.
+    let mut suspect: Option<(Instant, &'static str)> = None;
+    // The new connection raced beside this one while it is suspect.
+    let mut replacing: Option<Pin<Box<R>>> = None;
+    // Races beside this one that failed in a row, and when the next starts.
+    let mut replace_failures: u32 = 0;
+    let mut replace_at: Option<Instant> = None;
+    // Whether the machine shows it is connecting, the race having gone on past `QUIET`.
+    let mut stalled = false;
     loop {
-        // When the connection counts as dead: each ping gives the daemon its time to show it
-        // is there, counted from the ping or from its last sign of life, whichever is later.
         let heard = alive.at();
+        // Alive after all: the race beside it is dropped, before it says hello if it has not
+        // yet, and the connection carries on.
+        if let Some((since, _)) = suspect
+            && heard > since
+        {
+            debug!(machine = %supervisor.saved.name, "the daemon answered again after {:?}", since.elapsed());
+            suspect = None;
+            replacing = None;
+            replace_at = None;
+            replace_failures = 0;
+            if std::mem::take(&mut stalled) {
+                supervisor.stalled(false);
+            }
+        }
+        // When the connection may be dead: each ping gives the daemon its time to show it is
+        // there, counted from the ping or from its last sign of life, whichever is later.
         let due = |ping: &Option<(String, Instant)>, limit: Duration| {
             ping.as_ref().map(|(_, sent)| heard.max(*sent) + limit)
         };
@@ -2299,7 +2361,9 @@ async fn converse(
         let dead = [probe_due, due(&pinged, silence)]
             .into_iter()
             .flatten()
-            .min();
+            .min()
+            .filter(|_| suspect.is_none());
+        let show_stalled = suspect.filter(|_| !stalled).map(|(since, _)| since + QUIET);
         let interval = ping_interval(asked.elapsed() >= IDLE_AFTER, silence);
         let ping_due = last_ping.map(|at| at + interval);
         // In this order, so that a connection is found dead only with nothing left to read:
@@ -2368,11 +2432,15 @@ async fn converse(
                     }
                     Some(Op::Wake) => {
                         *suspended = false;
-                        // A running task would have found it dead by now.
-                        if alive.at().elapsed() > interval + silence {
-                            return Ended::Dropped(
-                                "the connection was silent through a suspension".to_owned(),
-                            );
+                        // A running task would have found it suspect by now; and the network
+                        // may have changed under a race beside it, which starts afresh.
+                        if suspect.is_some() || alive.at().elapsed() > interval + silence {
+                            suspect.get_or_insert((
+                                Instant::now(),
+                                "the connection was silent through a suspension",
+                            ));
+                            replacing = Some(Box::pin(redial()));
+                            replace_at = None;
                         }
                         asked = Instant::now();
                         if probe.is_none() {
@@ -2457,11 +2525,49 @@ async fn converse(
                 if alive.at() != heard {
                     continue;
                 }
-                return if probe_due == dead {
-                    Ended::Replaced("the daemon did not answer a probe".to_owned())
+                let why = if probe_due == dead {
+                    "the daemon did not answer a probe"
                 } else {
-                    Ended::Lost("the daemon stopped answering".to_owned())
+                    "the daemon stopped answering"
                 };
+                // In the background nothing replaces it until the wake, which reconnects.
+                if *suspended {
+                    return Ended::Lost(why.to_owned());
+                }
+                debug!(machine = %supervisor.saved.name, "{why}: racing a new connection beside this one");
+                suspect = Some((Instant::now(), why));
+                replacing = Some(Box::pin(redial()));
+                continue;
+            }
+            made = async {
+                match replacing.as_mut() {
+                    Some(racing) => racing.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                replacing = None;
+                match made {
+                    Ok(connected) => {
+                        let why = suspect.map_or("the daemon stopped answering", |(_, why)| why);
+                        return Ended::Replaced(why.to_owned(), Box::new(connected));
+                    }
+                    Err(failed) => {
+                        debug!(machine = %supervisor.saved.name, "no connection beside a silent one: {failed}");
+                        replace_at = Some(Instant::now() + backoff(replace_failures, BACKOFF_CAP));
+                        replace_failures = replace_failures.saturating_add(1);
+                    }
+                }
+                continue;
+            }
+            () = until(replace_at.filter(|_| !*suspended)) => {
+                replace_at = None;
+                replacing = Some(Box::pin(redial()));
+                continue;
+            }
+            () = until(show_stalled) => {
+                stalled = true;
+                supervisor.stalled(true);
+                continue;
             }
         };
         let text = match message {
@@ -3418,20 +3524,17 @@ mod tests {
     fn connections_that_keep_ending_young_wait_longer_each_time() {
         // One that worked, and the first that did not, are replaced as fast as ever.
         for flaps in [0, 1] {
-            assert_eq!(flap_wait(flaps, true), Duration::ZERO);
-            assert!(flap_wait(flaps, false) <= BACKOFF_BASE);
+            assert!(flap_wait(flaps) <= BACKOFF_BASE);
         }
-        // From the second in a row on, however it was found dead.
-        for replaced in [true, false] {
-            let mut least = Duration::from_secs(1);
-            for flaps in 2..7 {
-                let wait = flap_wait(flaps, replaced);
-                assert!(wait >= least.min(BACKOFF_CAP / 2), "{flaps}: {wait:?}");
-                assert!(wait <= (least * 2).min(BACKOFF_CAP), "{flaps}: {wait:?}");
-                least *= 2;
-            }
-            assert!(flap_wait(u32::MAX, replaced) >= BACKOFF_CAP / 2);
+        // From the second in a row on, longer each time.
+        let mut least = Duration::from_secs(1);
+        for flaps in 2..7 {
+            let wait = flap_wait(flaps);
+            assert!(wait >= least.min(BACKOFF_CAP / 2), "{flaps}: {wait:?}");
+            assert!(wait <= (least * 2).min(BACKOFF_CAP), "{flaps}: {wait:?}");
+            least *= 2;
         }
+        assert!(flap_wait(u32::MAX) >= BACKOFF_CAP / 2);
     }
 
     #[test]
