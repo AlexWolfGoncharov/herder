@@ -560,6 +560,19 @@ private struct FollowsEnd: ViewModifier {
         }
     }
 
+    /// Jumps to the end row again every 150 ms while the transcript follows its end and draws
+    /// nothing, `tries` times at most. One jump can land in the middle of the update that left
+    /// it blank and do nothing, and then nothing moved it until the next resize: a queued
+    /// prompt's send on CI stayed blank 11 s. A jump that lands mid-update again is followed by
+    /// the next.
+    private func mendBlank(tries: Int = 20) {
+        onMainRunLoop(after: 0.15) {
+            guard tries > 0, follows, !scrolling, latest.blank else { return }
+            toEnd()
+            mendBlank(tries: tries - 1)
+        }
+    }
+
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
@@ -572,12 +585,14 @@ private struct FollowsEnd: ViewModifier {
                 let ids = ids.filter { $0 != TranscriptEnd.id }
                 top.id = ids.first
                 log.visible(ids, blocks: blocks.count, key: key)
+                latest.blank = TranscriptScrollState.blank(visible: ids.count, blocks: blocks.count)
                 // Blank at the end: the lazy stack guessed its content taller (as the composer
                 // grew a line, or a turn folded) and the bottom anchor took the view to where no
                 // row was laid out, for seconds, until the reader scrolled. The end row is laid
                 // out where a jump to it lands; after this update, not in the middle of it.
-                if follows && TranscriptScrollState.blank(visible: ids.count, blocks: blocks.count) {
+                if follows && latest.blank {
                     Task { @MainActor in toEnd() }
+                    mendBlank()
                 }
             }
             // The reader's hand on the transcript lets go of the end at once: anchored at the
@@ -675,6 +690,8 @@ private struct FollowsEnd: ViewModifier {
 /// The transcript's last geometry, kept where reading it redraws nothing.
 @MainActor private final class LatestScrollState {
     var state: TranscriptScrollState?
+    /// Whether the last blocks in view were none, though the transcript has some.
+    var blank = false
 }
 
 /// The transcript's last row: its bottom margin, under the last block by the stack's spacing.
