@@ -98,10 +98,10 @@ final class TranscriptScrollTests {
     @Test func aLongSessionOpensAtItsEndAndFollowsWhatComes() async throws {
         load()
         let scroll = try await open()
-        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
+        #expect(scroll.atEnd, "\(scroll.position)\n\(transcriptLog())")
         #expect(scroll.top > 10_000)
         await reply(turn: "n1", words: 200)
-        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
+        #expect(scroll.atEnd, "\(scroll.position)\n\(transcriptLog())")
     }
 
     @Test func aSessionOpenedAsItsHistoryLoadsStaysAtItsEnd() async throws {
@@ -109,7 +109,7 @@ final class TranscriptScrollTests {
         load()
         let scroll = try await open()
         #expect(scroll.top > 10_000)
-        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
+        #expect(scroll.atEnd, "\(scroll.position)\n\(transcriptLog())")
     }
 
     @Test func scrolledUpTheReaderKeepsTheirPlaceAsOutputComes() async throws {
@@ -117,7 +117,7 @@ final class TranscriptScrollTests {
         let scroll = try await open()
         await Self.wheel(scroll, 600)
         let top = scroll.top
-        #expect(abs(scroll.fromEnd - 600) < 1)
+        #expect(abs(scroll.fromEnd - 600) <= 1, "\(scroll.position)")
         await reply(turn: "n1", words: 200)
         #expect(scroll.top == top)
         for words in stride(from: 0, to: 400, by: 40) {
@@ -182,7 +182,7 @@ final class TranscriptScrollTests {
             load()
         }
         let scroll = try await open()
-        #expect(scroll.fromEnd < 1, "\(transcriptLog())")
+        #expect(scroll.atEnd, "\(scroll.position)\n\(transcriptLog())")
         for flick in 0..<8 {
             let before = scroll.top
             let moved = await Self.flick(scroll, up: true) { await expectDrawn(scroll, "mid-flick \(flick) up, \($0)") }
@@ -473,6 +473,13 @@ private extension NSScrollView {
     /// Where the view is scrolled, from the transcript's top, and how far it is from the end.
     var top: CGFloat { documentVisibleRect.minY }
     var fromEnd: CGFloat { height - documentVisibleRect.maxY }
+    /// At the transcript's end, to the point. The app's geometry, in whole points, can say the
+    /// view is exactly at the end while this reads 1.0: with the lazy stack's content a
+    /// fraction of a point tall, at scale 1 the document's frame rounds up to the pixel and the
+    /// deepest offset the scroll view allows down (content 24475, offset 24013 in a 462 pt view,
+    /// on #783). A view short by more is short.
+    var atEnd: Bool { fromEnd <= 1 }
+    var position: String { "height=\(height) top=\(top) fromEnd=\(fromEnd)" }
 }
 
 @MainActor

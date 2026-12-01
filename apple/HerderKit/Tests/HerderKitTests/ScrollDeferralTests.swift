@@ -46,8 +46,10 @@ struct ScrollDeferralTests {
 
     /// That it applies at all shows the hold ends: an endless wait runs into the time limit. No
     /// bound on the wait itself, which on a busy CI runner measures how long the main actor
-    /// waited for its turn (8-12 s seen), not the hold.
-    @Test(.timeLimit(.minutes(1)))
+    /// waited for its turn (8-12 s seen), not the hold. Each 25 ms of the hold waits for a turn
+    /// too, while every suite starts at once and the transcript tests lay out windows on the
+    /// main actor: a minute ran out on CI with the hold sound, so the limit is three.
+    @Test(.timeLimit(.minutes(3)))
     func aChangeDuringAnEndlessScrollAppliesWithinTheHold() async throws {
         var (fleet, script) = try fleet()
         endlessScroll(fleet)
