@@ -106,8 +106,10 @@ jobs:
   ios-build:
     name: ios-build
     needs: [key, bindings]
-    # Also when the bindings job is skipped on a cache hit.
-    if: ${{ !failure() && !cancelled() }}
+    # Also when the bindings job is skipped on a cache hit; not when it was cancelled (as when
+    # no macOS runner picks it up), which left nothing to restore and failed each job here on
+    # the cache miss.
+    if: ${{ !failure() && !cancelled() && needs.bindings.result != 'cancelled' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -324,7 +326,7 @@ jobs:
   ios-device:
     name: ios-device
     needs: [key, bindings]
-    if: ${{ !failure() && !cancelled() && github.event_name == 'push' }}
+    if: ${{ !failure() && !cancelled() && needs.bindings.result != 'cancelled' && github.event_name == 'push' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -355,7 +357,7 @@ jobs:
     # The slow UI and perf jobs hold macOS runners PRs queue for: they run on main, by hand,
     # and on a PR labelled `full-ci`.
     if: >-
-      ${{ !failure() && !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !failure() && !cancelled() && needs.bindings.result != 'cancelled' && (github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: macos-latest
     timeout-minutes: 45
@@ -411,8 +413,10 @@ jobs:
   macos:
     name: macos
     needs: [key, bindings]
-    # Also when the bindings job is skipped on a cache hit.
-    if: ${{ !failure() && !cancelled() }}
+    # Also when the bindings job is skipped on a cache hit; not when it was cancelled (as when
+    # no macOS runner picks it up), which left nothing to restore and failed each job here on
+    # the cache miss.
+    if: ${{ !failure() && !cancelled() && needs.bindings.result != 'cancelled' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -484,7 +488,7 @@ jobs:
     # The slow UI and perf jobs hold macOS runners PRs queue for: they run on main, by hand,
     # and on a PR labelled `full-ci`.
     if: >-
-      ${{ !failure() && !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !failure() && !cancelled() && needs.bindings.result != 'cancelled' && (github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: macos-latest
     strategy:
