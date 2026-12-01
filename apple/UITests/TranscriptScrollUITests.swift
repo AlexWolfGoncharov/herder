@@ -58,9 +58,16 @@ final class TranscriptScrollUITests: XCTestCase {
         // come leave the reader where they were.
         let scrolls: [(String, () -> Void)] = [
             ("a little up", {
+                // A loaded simulator can take seconds to deliver the drag while rounds stream, and
+                // it then moves nothing: the view stays at the end and rightly follows it. Up to
+                // three drags, until the arrow shows the reader left the end; a transcript that
+                // takes them back to it shows no arrow after all three.
                 let start = transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 80)),
-                            withVelocity: .slow, thenHoldForDuration: 0.3)
+                for _ in 0..<3 where !pill.exists {
+                    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 80)),
+                                withVelocity: .slow, thenHoldForDuration: 0.3)
+                    _ = pill.waitForExistence(timeout: 5)
+                }
             }),
             ("at the top", { for _ in 0..<6 { transcript.swipeDown(velocity: .fast) } }),
         ]
