@@ -1753,7 +1753,13 @@ fn a_slow_link_carrying_a_big_replay_is_kept() {
         let woken = Instant::now();
         let before = world.net.carried.load(Ordering::SeqCst);
         world.app.wake();
-        world.shows(WAKE_BOUND, "a connection", connected).await;
+        // Raced beside the connection that was silent through the suspension, which it
+        // takes over from.
+        world
+            .shows(WAKE_BOUND, "a new connection", |machine| {
+                connected(machine) && machine.quality.reconnects == 1
+            })
+            .await;
         // One race of the two addresses, and nothing after it.
         let raced = world.net.accepted();
         world.allowed += 2;
@@ -2243,6 +2249,132 @@ fn a_link_bloated_until_a_round_trip_takes_6_s_is_kept_and_found_dead_in_time() 
     });
 }
 
+/// The link the app had on 2026-12-01, when it lost its machine for most of an hour: a few
+/// hundred milliseconds of round trip, a tenth of what it carries lost and sent again, its
+/// connections stalling for seconds at a time.
+const BAD: Link = Link {
+    latency_ms: 150,
+    jitter_ms: 100,
+    rate: Some(60_000),
+    loss: 10,
+    wake_ms: 0,
+};
+
+/// Sends the app's prompts in the background, numbered from 1; each task gives its answer.
+struct Prompter {
+    app: Client,
+    host: HostId,
+    session: SessionId,
+    sent: u64,
+}
+
+impl Prompter {
+    fn send(&mut self) -> tokio::task::JoinHandle<CommandResult> {
+        self.sent += 1;
+        let (app, host, number) = (self.app.clone(), self.host.clone(), self.sent);
+        let command = prompt(&self.session, number);
+        tokio::spawn(async move {
+            eprintln!("prompt {number} sent");
+            app.send(host, command).await.unwrap()
+        })
+    }
+}
+
+/// A bad link stalls for seconds, then for 10 s, its round trip jumps to 30 s, and it carries
+/// nothing at all for 20 s; a prompt is sent before, during and after each. A connection that
+/// goes silent is raced beside, not torn down: the machine never shows it has none, the one
+/// connection is kept through the stalls and the outage, as it is still there each time the
+/// link comes back, and every prompt is applied once. After the round trips of 30 s the
+/// connection may move to one raced beside it, which comes up while the old one still holds
+/// 15 s of what was sent at their height. The client that tore a silent connection down after
+/// 5 s reconnected over and over, each new connection to be made, greeted and caught up over
+/// the same link, and showed the machine lost.
+#[test]
+fn a_bad_link_keeps_its_connection_through_stalls_and_an_outage() {
+    run(async {
+        let mut world = World::start(37, 13, None).await;
+        world.trouble(Trouble::Link(BAD)).await;
+        let mut prompter = Prompter {
+            app: world.app.clone(),
+            host: world.host.clone(),
+            session: world.session.clone(),
+            sent: 0,
+        };
+        let mut sent = vec![prompter.send()];
+        // Whatever shows that the machine has no connection, as an app's status bar would.
+        let lost = Arc::new(Mutex::new(Vec::new()));
+        tokio::spawn({
+            let (app, lost) = (world.app.clone(), Arc::clone(&lost));
+            async move {
+                loop {
+                    let machine = app.machines().remove(0);
+                    if let ConnectionState::Disconnected { error } = machine.connection {
+                        lost.lock().unwrap().push(error);
+                    }
+                    tokio::time::sleep(ms(20)).await;
+                }
+            }
+        });
+        tokio::time::sleep(secs(20)).await;
+        let spike = Link {
+            latency_ms: 15_000,
+            jitter_ms: 0,
+            ..BAD
+        };
+        // Stalls, with what is sent meanwhile held up; a round trip of 30 s; an outage. Each
+        // with how long it lasts, when not on its own, and the new connections it may take.
+        let troubles = [
+            (Trouble::Freeze(4_000), secs(0), 0),
+            (Trouble::Freeze(10_000), secs(0), 0),
+            (Trouble::Link(spike), secs(40), 1),
+            (Trouble::Freeze(20_000), secs(0), 0),
+        ];
+        for (trouble, lasting, moves) in troubles {
+            let before = world.machine().quality.reconnects;
+            let now = Instant::now();
+            // Shown connecting while a race beside the silent connection goes on.
+            world.excuse(now, now + secs(70));
+            // Each race beside a silent connection dials both addresses, and again after a
+            // backoff while they cannot be reached.
+            world.allowed += 16;
+            sent.push(prompter.send());
+            let during = async {
+                tokio::time::sleep(secs(2)).await;
+                sent.push(prompter.send());
+            };
+            tokio::join!(world.trouble(trouble), during);
+            if !lasting.is_zero() {
+                tokio::time::sleep(lasting).await;
+                world.trouble(Trouble::Link(BAD)).await;
+            }
+            sent.push(prompter.send());
+            tokio::time::sleep(secs(20)).await;
+            let reconnects = world.machine().quality.reconnects - before;
+            assert!(
+                reconnects <= moves,
+                "at {:.3} s the connection was replaced {reconnects} times over {trouble:?}",
+                world.at()
+            );
+            let lost = lost.lock().unwrap().clone();
+            assert!(
+                lost.is_empty(),
+                "at {:.3} s the machine showed: {lost:#?}",
+                world.at()
+            );
+        }
+        for sending in sent {
+            let answer = tokio::time::timeout(secs(120), sending)
+                .await
+                .expect("a prompt was not answered")
+                .unwrap();
+            assert_eq!(answer, CommandResult::Applied);
+        }
+        world.did.prompts = prompter.sent;
+        assert!(world.machine().quality.reconnects <= 1);
+        world.finish().await;
+    });
+}
+
 fn random_link(rng: &mut Rng) -> Link {
     match rng.range(1, 10) {
         1..=4 => Link {
@@ -2547,8 +2679,14 @@ async fn prompt_during_a_catch_up(mut world: World, answered_within: u128) {
     tokio::time::sleep(secs(20)).await;
     let before = world.net.carried.load(Ordering::SeqCst);
     let woken = Instant::now();
+    let reconnects = world.machine().quality.reconnects;
     world.app.wake();
-    world.shows(secs(30), "a connection", connected).await;
+    // The connection that went silent meanwhile is kept until the one raced beside it is up.
+    world
+        .shows(secs(30), "a new connection", |machine| {
+            connected(machine) && machine.quality.reconnects > reconnects
+        })
+        .await;
     let shown = woken.elapsed();
 
     let user_message = |body: &EventBody| match body {
@@ -2681,8 +2819,14 @@ fn a_prompt_in_the_open_session_shows_ahead_of_the_catch_up_of_others() {
         tokio::time::sleep(secs(20)).await;
         let before = world.net.carried.load(Ordering::SeqCst);
         let woken = Instant::now();
+        let reconnects = world.machine().quality.reconnects;
         world.app.wake();
-        world.shows(secs(30), "a connection", connected).await;
+        // The connection that went silent meanwhile is kept until the one raced beside it is up.
+        world
+            .shows(secs(30), "a new connection", |machine| {
+                connected(machine) && machine.quality.reconnects > reconnects
+            })
+            .await;
         let shown = woken.elapsed();
 
         let user_message = |body: &EventBody| match body {

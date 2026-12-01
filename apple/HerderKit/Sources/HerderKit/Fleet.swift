@@ -333,10 +333,19 @@ public final class Fleet {
               (boxes[key]?.model.lastSeq ?? 0) < head else { return }
         askedLatest.insert(key)
         let asked = try? await client.send(hostId: key.hostId, command: .getLatestEvents(sessionId: key.sessionId))
-        guard case .latestEvents(let events)? = asked, let last = events.last?.seq,
-              let box = boxes[key], box.model.lastSeq < last else { return }
+        guard case .latestEvents(let events)? = asked else { return }
+        showLatest(events, of: key)
+    }
+
+    /// Shows `events`, the latest of `key`'s journal, until the replay reaches them. What this
+    /// device sent and the journal has yet to show goes with them: on a link too slow for the
+    /// replay ever to catch up, a prompt sent meanwhile showed nowhere, for as long as it was on
+    /// its way.
+    func showLatest(_ events: [Event], of key: SessionKey) {
+        guard let last = events.last?.seq, let box = boxes[key], box.model.lastSeq < last else { return }
         var model = SessionModel(key: key)
         model.apply(SessionUpdate(events: events, streaming: []))
+        model.outbox = box.model.outbox
         latest[key] = SessionBox(model)
     }
 
@@ -865,8 +874,12 @@ public final class Fleet {
 
     /// Changes what this device sent to `key`'s session on each copy of it this device holds:
     /// the copy a view shows moves with the connections, and what was sent goes with it.
+    /// The latest events a view shows while the journal replays carry it too.
     private func changeOutbox(of key: SessionKey, _ body: (inout [Outgoing]) -> Void) {
-        for copy in allCopies(of: key) { change(copy) { body(&$0.outbox) } }
+        for copy in allCopies(of: key) {
+            change(copy) { body(&$0.outbox) }
+            if let shown = latest[copy] { body(&shown.model.outbox) }
+        }
     }
 
     /// Hands what was sent to `key` over to its machine's queue, on each copy; see
