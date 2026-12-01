@@ -67,12 +67,11 @@ final class TranscriptScrollUITests: XCTestCase {
         for (shape, scroll) in scrolls {
             scroll()
             sleep(1)
-            let read = rounds.allElementsBoundByIndex.first { $0.isHittable }
-                ?? app.textViews.allElementsBoundByIndex.first { $0.isHittable && transcript.frame.contains($0.frame.origin) }
-            guard let reading = read else {
+            guard let text = Self.textInView(transcript) else {
                 XCTFail("\(shape): nothing to read after scrolling up")
                 continue
             }
+            let reading = app.textViews.matching(NSPredicate(format: "value == %@", text)).firstMatch
             let frame = reading.frame
             XCTAssertTrue(pill.waitForExistence(timeout: 5), "\(shape): no arrow to the end while scrolled up")
             sleep(2)
@@ -104,6 +103,24 @@ final class TranscriptScrollUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.1)
         } while Date() < deadline
         return false
+    }
+
+    /// The text of a block in view in `transcript`, a round's if one shows: from one snapshot
+    /// of it. Asked block by block whether it was hittable, near a second apiece on a loaded
+    /// simulator, the rounds took longer than the turn streams: it ended and folded them away,
+    /// and there was nothing left to read.
+    @MainActor
+    private static func textInView(_ transcript: XCUIElement) -> String? {
+        guard let snapshot = try? transcript.snapshot() else { return nil }
+        let view = snapshot.frame
+        let shown = texts(in: snapshot).filter { $0.frame.maxY > view.minY && $0.frame.minY < view.maxY }
+        let values = shown.compactMap { $0.value as? String }.filter { !$0.isEmpty }
+        return values.first { $0.hasPrefix("Round ") } ?? values.first
+    }
+
+    /// The text views in `snapshot`.
+    private static func texts(in snapshot: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        (snapshot.elementType == .textView ? [snapshot] : []) + snapshot.children.flatMap { texts(in: $0) }
     }
 
     /// The rounds of work in `snapshot`.
