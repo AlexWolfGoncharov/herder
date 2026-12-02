@@ -116,21 +116,19 @@ final class ResizeUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
     }
 
-    /// Into full screen or out of it, the window's width telling which it is in: View or Window >
-    /// Enter (or Exit) Full Screen and its keys, fn-F and ⌃⌘F, until one works. On CI a
-    /// menu at times closes before the click and the typed keys at times do nothing.
+    /// Into full screen or out of it, the window's width telling which it is in: its keys, fn-F
+    /// then ⌃⌘F, then View or Window > Enter (or Exit) Full Screen, until one works. A click on
+    /// the menu fails the test where it misses: SwiftUI rebuilt the View menu while it was open,
+    /// and in full screen the menu bar is hidden.
     private func fullScreen(_ enter: Bool) {
         let window = app.windows.firstMatch
         let before = window.frame.width
         let title = enter ? "Enter Full Screen" : "Exit Full Screen"
-        let keys: [() -> Void] = [
+        let tries: [() -> Void] = [
             { self.app.typeKey("f", modifierFlags: .function) },
             { self.app.typeKey("f", modifierFlags: [.control, .command]) },
+            { self.menuItem(title) },
         ]
-        // In full screen a click on the hidden menu bar can time out, which ends the test: the
-        // keys go first there.
-        let menu: () -> Void = { self.menuItem(title) }
-        let tries = enter ? [menu] + keys : keys + [menu]
         for attempt in tries where abs(window.frame.width - before) < 50 {
             attempt()
             Thread.sleep(forTimeInterval: 3)
