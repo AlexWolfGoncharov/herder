@@ -17,6 +17,7 @@ use herder_daemon::config::HubConfig;
 use herder_daemon::hub::cliproxyapi;
 use herder_daemon::hub::install::cliproxyapi as local_cliproxyapi;
 use herder_daemon::login::{self, LoginProgram};
+use herder_daemon::providers::{self, Target};
 use herder_daemon::session::AccountConfig;
 use herder_protocol::{AccountId, Provider};
 
@@ -238,7 +239,25 @@ fn cli_check(config: &Config, provider: &Provider) -> Check {
         );
     };
     let shown = program.display();
-    match output(&program, &["--version"]) {
+    // The binary a version manager's shim selects, never a shim of a tool not installed, which
+    // could install it.
+    let probed = match providers::resolve(&program) {
+        Target::Uninstalled { shim, manager } => {
+            return Check::fail(
+                subject,
+                format!(
+                    "{} is a {manager} shim of a tool that is not installed",
+                    shim.display()
+                ),
+                format!(
+                    "install {name}'s CLI with {manager}, or remove it from {manager}'s config"
+                ),
+            );
+        }
+        Target::Binary(binary) => binary,
+        Target::Missing => program.clone(),
+    };
+    match output(&probed, &["--version"]) {
         Ok(out) if out.status.success() => {
             Check::pass(subject, format!("{shown} {}", first_line(&out)))
         }
@@ -544,6 +563,7 @@ fn cliproxyapi_check(url: &str, management: anyhow::Result<cliproxyapi::Manageme
 fn output(program: &Path, args: &[&str]) -> io::Result<Output> {
     let mut child = Command::new(program)
         .args(args)
+        .envs(providers::NO_AUTO_INSTALL)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -799,6 +819,39 @@ binary = "{codex}"
         for check in &checks {
             assert!(!format!("{check:?}").contains("cpa-client-key"));
         }
+    }
+
+    #[test]
+    fn a_mise_shim_of_an_uninstalled_cli_is_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = accounts_config(dir.path());
+        // A fake mise that names no installed tool; run as a shim, it would start an install.
+        let marker = dir.path().join("installing");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let mise = install(
+            &bin,
+            "mise",
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = which ] && exit 1\ntouch '{}'\n",
+                marker.display()
+            ),
+        );
+        let shims = dir.path().join("mise/shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        std::os::unix::fs::symlink(&mise, shims.join("claude")).unwrap();
+        config
+            .binaries
+            .insert(Provider::Claude, shims.join("claude"));
+        let check = cli_check(&config, &Provider::Claude);
+        assert_eq!(check.status, Status::Fail);
+        assert!(
+            check
+                .detail
+                .ends_with("is a mise shim of a tool that is not installed"),
+            "{check:?}"
+        );
+        assert!(!marker.exists());
     }
 
     #[test]

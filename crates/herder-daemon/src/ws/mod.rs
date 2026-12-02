@@ -311,7 +311,7 @@ impl<B: Backend> Shared<B> {
                 let watching = providers.clone();
                 let name = provider.as_str().to_owned();
                 let on_exit: OnExit = Box::new(move |exit_code| {
-                    watching.refresh();
+                    watching.reprobe();
                     match exit_code {
                         Some(0) => format!("{name} install finished"),
                         Some(code) => format!("{name} install exited {code}"),

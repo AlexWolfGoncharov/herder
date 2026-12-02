@@ -27,6 +27,12 @@ the service is a systemd user service; on macOS it is a launchd LaunchAgent
 `~/Library/Logs/herder/daemon.log`.
 Set `HERDER_VERSION=1.2.3` to install a specific release.
 
+The service keeps the installing shell's `PATH`, so the daemon finds the agent CLIs your shell
+does. It runs each CLI's `--version` once, and again only when its binary changes. A version
+manager's shim (mise, asdf, proto) on that `PATH` is never run: the daemon asks the manager
+which binary it selects, and reports a tool that is not installed as missing rather than let
+the shim install it. `herder service install` warns when `PATH` holds such a shim directory.
+
 ### Make the machine yours
 
 `herder service install` prints a `herder://own` link and QR code, and `herder claim` prints
