@@ -7,18 +7,25 @@
 //! path tells: a Homebrew formula or cask with `brew upgrade`, a global npm or bun package with
 //! that package manager, anything else with the CLI's own updater. herder never reads a
 //! provider's config dir.
+//!
+//! A CLI is probed once per binary: its result is kept until the executable it resolves to
+//! changes (path, size or modification time), or herder installs or updates it. A probe that
+//! fails is kept the same way and logged once. A version manager's shim (mise, asdf, proto) is
+//! never run: its manager is asked which binary it selects, without installing anything, and
+//! that binary is probed. A shim of a tool that is not installed is reported as not installed,
+//! as running it could start an install.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use herder_adapters::claude::Cli;
 use herder_protocol::{ErrorCode, ErrorInfo, Provider, ProviderStatus};
 use portable_pty::CommandBuilder;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::accounts::{self, Clis};
 use crate::fanout::Fanout;
@@ -35,6 +42,15 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where the npm packages of Claude Code, Codex and opencode are published.
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
+
+/// The environment that keeps a version manager from installing a tool when one of its shims,
+/// or the manager itself, runs: mise's `auto_install`, `exec_auto_install` and
+/// `not_found_auto_install` settings. Set on every command herder runs to probe a CLI.
+pub const NO_AUTO_INSTALL: [(&str, &str); 3] = [
+    ("MISE_AUTO_INSTALL", "false"),
+    ("MISE_EXEC_AUTO_INSTALL", "false"),
+    ("MISE_NOT_FOUND_AUTO_INSTALL", "false"),
+];
 
 /// The command an owner runs in a terminal to install or update a provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,8 +73,50 @@ struct Inner {
     recipes: HashMap<Provider, InstallRecipe>,
     /// The newest release of each provider, as last checked.
     latest: Mutex<HashMap<Provider, String>>,
+    /// Each provider's last probe and the binary it ran, so an unchanged one is not run again.
+    probed: Mutex<HashMap<Provider, Probed>>,
     current: Mutex<Vec<ProviderStatus>>,
     fanout: Mutex<Option<Arc<Fanout>>>,
+}
+
+/// A provider's last probe.
+#[derive(Clone)]
+struct Probed {
+    seen: Seen,
+    /// Its `--version`, if it ran and succeeded.
+    version: Option<String>,
+}
+
+/// What a provider's program resolved to when it was last probed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Seen {
+    /// No executable.
+    Missing,
+    /// A version manager's shim of a tool that is not installed.
+    Uninstalled(PathBuf),
+    /// This executable, ran.
+    Ran(Stamp),
+}
+
+/// An executable as it is on disk: a change to any part means it was installed or updated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stamp {
+    /// Its canonical path, with every symlink followed.
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(program: &Path) -> Option<Self> {
+        let path = program.canonicalize().ok()?;
+        let meta = std::fs::metadata(&path).ok()?;
+        Some(Self {
+            path,
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
 }
 
 impl Providers {
@@ -71,6 +129,7 @@ impl Providers {
             clis,
             recipes,
             latest: Mutex::new(HashMap::new()),
+            probed: Mutex::new(HashMap::new()),
             current: Mutex::new(Vec::new()),
             fanout: Mutex::new(None),
         };
@@ -94,6 +153,7 @@ impl Providers {
                 clis: self.inner.clis.clone(),
                 recipes,
                 latest: Mutex::new(latest),
+                probed: Mutex::new(HashMap::new()),
                 current: Mutex::new(current),
                 fanout: Mutex::new(fanout),
             }),
@@ -121,15 +181,25 @@ impl Providers {
         lock(&self.inner.current).clone()
     }
 
-    /// Re-runs `--version` for each runnable provider and announces a change.
+    /// Probes each runnable provider whose binary changed since its last probe, and announces
+    /// a change.
     pub fn refresh(&self) {
         let latest = lock(&self.inner.latest).clone();
-        let next = probe(
-            &self.inner.binaries,
-            &self.inner.clis,
-            &self.inner.recipes,
-            &latest,
-        );
+        let next = accounts::PROVIDERS
+            .iter()
+            .map(|provider| {
+                let cli = self.inner.clis.get(provider).copied().unwrap_or_default();
+                let version = self.version(provider);
+                status(
+                    provider,
+                    version,
+                    &self.inner.binaries,
+                    cli,
+                    &self.inner.recipes,
+                    latest.get(provider),
+                )
+            })
+            .collect();
         let mut current = lock(&self.inner.current);
         if *current == next {
             return;
@@ -137,6 +207,58 @@ impl Providers {
         *current = next;
         drop(current);
         self.publish();
+    }
+
+    /// Probes every provider again, even an unchanged one: herder just installed or updated
+    /// one, which may have kept its binary's size and modification time.
+    pub fn reprobe(&self) {
+        lock(&self.inner.probed).clear();
+        self.refresh();
+    }
+
+    /// `provider`'s `--version`, from its last probe while its binary is unchanged.
+    fn version(&self, provider: &Provider) -> Option<String> {
+        let program = accounts::program(provider, &self.inner.binaries)?;
+        let target = resolve(&program);
+        let seen = match &target {
+            Target::Missing => Seen::Missing,
+            Target::Uninstalled { shim, .. } => Seen::Uninstalled(shim.clone()),
+            Target::Binary(binary) => Stamp::of(binary).map_or(Seen::Missing, Seen::Ran),
+        };
+        if let Some(probed) = lock(&self.inner.probed).get(provider)
+            && probed.seen == seen
+        {
+            return probed.version.clone();
+        }
+        let version = match (&target, &seen) {
+            (Target::Binary(binary), Seen::Ran(_)) => match version_of(binary) {
+                Ok(version) => Some(version),
+                Err(err) => {
+                    warn!(
+                        provider = provider.as_str(),
+                        "{err}; herder probes it again once {} changes",
+                        binary.display()
+                    );
+                    None
+                }
+            },
+            (Target::Uninstalled { shim, manager }, _) => {
+                warn!(
+                    provider = provider.as_str(),
+                    "{} is a {manager} shim of a tool that is not installed; herder does not run it, \
+                     as running it could install the tool",
+                    shim.display()
+                );
+                None
+            }
+            _ => None,
+        };
+        let probed = Probed {
+            seen,
+            version: version.clone(),
+        };
+        lock(&self.inner.probed).insert(provider.clone(), probed);
+        version
     }
 
     /// Asks the vendors of the installed providers for their newest releases, keeping the last
@@ -149,7 +271,13 @@ impl Providers {
             .map(|status| status.provider)
             .collect();
         for provider in installed {
-            let program = accounts::program(&provider, &self.inner.binaries);
+            // The binary a shim selects, never the shim, which could install a tool.
+            let program = accounts::program(&provider, &self.inner.binaries)
+                .map(|program| resolve(&program))
+                .and_then(|target| match target {
+                    Target::Binary(binary) => Some(binary),
+                    Target::Missing | Target::Uninstalled { .. } => None,
+                });
             let cli = self.inner.clis.get(&provider).copied().unwrap_or_default();
             match latest_release(&provider, cli, program.as_deref(), registry) {
                 Ok(Some(version)) => {
@@ -235,43 +363,18 @@ impl Providers {
     }
 }
 
-/// `--version` of each runnable provider, whether herder can install or update it, and
-/// whether `latest` is newer.
-pub fn probe(
-    binaries: &HashMap<Provider, PathBuf>,
-    clis: &Clis,
-    recipes: &HashMap<Provider, InstallRecipe>,
-    latest: &HashMap<Provider, String>,
-) -> Vec<ProviderStatus> {
-    accounts::PROVIDERS
-        .iter()
-        .map(|provider| {
-            let cli = clis.get(provider).copied().unwrap_or_default();
-            status(provider, binaries, cli, recipes, latest.get(provider))
-        })
-        .collect()
-}
-
+/// `provider`'s status from its `--version`, if it ran: whether herder can install or update
+/// it, and whether `latest` is newer.
 fn status(
     provider: &Provider,
+    version: Option<String>,
     binaries: &HashMap<Provider, PathBuf>,
     cli: Cli,
     recipes: &HashMap<Provider, InstallRecipe>,
     latest: Option<&String>,
 ) -> ProviderStatus {
-    let program = accounts::program(provider, binaries);
-    let shown = program.as_ref().map(|path| path.display().to_string());
-    let (installed, version) = match &program {
-        Some(program) => match version_of(program) {
-            Ok(version) => (true, Some(version)),
-            Err(err) if err.kind() == ErrorKind::NotFound => (false, None),
-            Err(err) => {
-                debug!(provider = provider.as_str(), "{err}");
-                (false, None)
-            }
-        },
-        None => (false, None),
-    };
+    let shown = accounts::program(provider, binaries).map(|path| path.display().to_string());
+    let installed = version.is_some();
     let latest_version = match (&version, latest) {
         (Some(version), Some(latest)) if newer(latest, version) => Some(latest.clone()),
         _ => None,
@@ -289,6 +392,101 @@ fn status(
     }
 }
 
+/// What running a provider's program would run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// No such executable, on `PATH` or at its path.
+    Missing,
+    /// This executable: the program itself, or the binary a version manager's shim selects.
+    Binary(PathBuf),
+    /// A version manager's shim of a tool that is not installed, which herder must not run:
+    /// the manager could install the tool.
+    Uninstalled {
+        shim: PathBuf,
+        /// The version manager, such as `mise`.
+        manager: &'static str,
+    },
+}
+
+/// What running `program`, a path or a name on the daemon's `PATH`, would run, without running
+/// it. For a version manager's shim, its manager names the binary it selects; nothing installs.
+pub fn resolve(program: &Path) -> Target {
+    let found = if program.components().count() > 1 {
+        program.to_path_buf()
+    } else {
+        match program.to_str().and_then(on_path) {
+            Some(found) => found,
+            None => return Target::Missing,
+        }
+    };
+    let Ok(canonical) = found.canonicalize() else {
+        return Target::Missing;
+    };
+    let Some(manager) = shim_manager(&found, &canonical) else {
+        return Target::Binary(found);
+    };
+    let uninstalled = Target::Uninstalled {
+        shim: found.clone(),
+        manager,
+    };
+    let Some(tool) = found.file_name().and_then(|name| name.to_str()) else {
+        return uninstalled;
+    };
+    // The shim itself is the manager when it links to it, as mise's do.
+    let manager_binary = if manager_of(&canonical) == Some(manager) {
+        Some(canonical.clone())
+    } else {
+        on_path(manager)
+    };
+    let Some(manager_binary) = manager_binary else {
+        return uninstalled;
+    };
+    let args = match manager {
+        "proto" => ["bin", tool],
+        _ => ["which", tool],
+    };
+    let Ok(text) = output_of(&manager_binary, &args) else {
+        return uninstalled;
+    };
+    let selected = PathBuf::from(text.lines().next().unwrap_or("").trim());
+    match selected.canonicalize() {
+        Ok(real) if selected.is_absolute() && shim_manager(&selected, &real).is_none() => {
+            Target::Binary(selected)
+        }
+        _ => uninstalled,
+    }
+}
+
+/// The version manager whose shim `found` is: one in a manager's `shims` directory, or one
+/// that resolves to `canonical`, the manager's own binary.
+fn shim_manager(found: &Path, canonical: &Path) -> Option<&'static str> {
+    manager_of(canonical).or_else(|| shim_dir_manager(found.parent()?))
+}
+
+/// The version manager `binary` is, by its name.
+fn manager_of(binary: &Path) -> Option<&'static str> {
+    match binary.file_name()?.to_str()? {
+        "mise" | "rtx" => Some("mise"),
+        "asdf" => Some("asdf"),
+        "proto" | "proto-shim" => Some("proto"),
+        _ => None,
+    }
+}
+
+/// The version manager whose shims `dir` holds: mise's (or rtx's) `…/mise/shims`, asdf's
+/// `~/.asdf/shims` or proto's `~/.proto/shims`.
+pub fn shim_dir_manager(dir: &Path) -> Option<&'static str> {
+    if dir.file_name()? != "shims" {
+        return None;
+    }
+    match dir.parent()?.file_name()?.to_str()? {
+        "mise" | "rtx" | ".mise" => Some("mise"),
+        "asdf" | ".asdf" => Some("asdf"),
+        "proto" | ".proto" => Some("proto"),
+        _ => None,
+    }
+}
+
 fn version_of(program: &Path) -> std::io::Result<String> {
     let text = output_of(program, &["--version"])?;
     Ok(text.lines().next().unwrap_or("").trim().to_owned())
@@ -298,6 +496,7 @@ fn version_of(program: &Path) -> std::io::Result<String> {
 fn output_of(program: &Path, args: &[&str]) -> std::io::Result<String> {
     let mut child = Command::new(program)
         .args(args)
+        .envs(NO_AUTO_INSTALL)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -559,7 +758,7 @@ mod tests {
             "#!/bin/sh\n[ \"$1\" = --version ] && { echo '2.1.0 (Claude Code)'; exit 0; }\nexit 1\n",
         );
         let binaries = HashMap::from([(Provider::Claude, path.clone())]);
-        let statuses = probe(&binaries, &Clis::new(), &HashMap::new(), &HashMap::new());
+        let statuses = Providers::new(binaries, Clis::new()).snapshot();
         let claude = statuses
             .iter()
             .find(|status| status.provider == Provider::Claude)
@@ -576,7 +775,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let missing = tmp.path().join("no-such-claude");
         let binaries = HashMap::from([(Provider::Claude, missing)]);
-        let statuses = probe(&binaries, &Clis::new(), &HashMap::new(), &HashMap::new());
+        let statuses = Providers::new(binaries, Clis::new()).snapshot();
         let claude = statuses
             .iter()
             .find(|status| status.provider == Provider::Claude)
@@ -914,5 +1113,138 @@ mod tests {
 
         providers.check_latest(&registry(r#"{"version":"2.1.0"}"#));
         assert_eq!(claude(&providers).latest_version, None);
+    }
+
+    /// The status of `provider` after `providers`' last refresh.
+    fn of(providers: &Providers, provider: &Provider) -> ProviderStatus {
+        providers
+            .snapshot()
+            .into_iter()
+            .find(|status| status.provider == *provider)
+            .unwrap()
+    }
+
+    /// How many lines `script` appended to `log`, one per run.
+    fn runs(log: &Path) -> usize {
+        std::fs::read_to_string(log).map_or(0, |text| text.lines().count())
+    }
+
+    #[test]
+    fn an_unchanged_cli_is_probed_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("runs");
+        let body = |version: &str| {
+            format!(
+                "#!/bin/sh\necho run >> '{}'\necho '{version}'\n",
+                log.display()
+            )
+        };
+        let bin = tmp.path().join("bin");
+        let claude = script(&bin, "claude", &body("2.1.0"));
+        let providers = Providers::new(
+            HashMap::from([(Provider::Claude, claude.clone())]),
+            Clis::new(),
+        );
+        providers.refresh();
+        providers.refresh();
+        assert_eq!(runs(&log), 1);
+        assert_eq!(
+            of(&providers, &Provider::Claude).version.as_deref(),
+            Some("2.1.0")
+        );
+
+        // An update outside herder changes the binary, which is probed again.
+        std::fs::remove_file(&claude).unwrap();
+        script(&bin, "claude", &body("2.1.10"));
+        providers.refresh();
+        providers.refresh();
+        assert_eq!(runs(&log), 2);
+        assert_eq!(
+            of(&providers, &Provider::Claude).version.as_deref(),
+            Some("2.1.10")
+        );
+
+        // An install or update herder ran probes again even an unchanged binary.
+        providers.reprobe();
+        assert_eq!(runs(&log), 3);
+    }
+
+    #[test]
+    fn a_failing_cli_is_not_probed_every_cycle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("runs");
+        let claude = script(
+            tmp.path(),
+            "claude",
+            &format!("#!/bin/sh\necho run >> '{}'\nexit 3\n", log.display()),
+        );
+        let providers = Providers::new(HashMap::from([(Provider::Claude, claude)]), Clis::new());
+        for _ in 0..3 {
+            providers.refresh();
+        }
+        assert_eq!(runs(&log), 1);
+        assert!(!of(&providers, &Provider::Claude).installed);
+    }
+
+    /// A fake mise in `root`, with its shim dir `root/mise/shims`: `mise which <tool>` names
+    /// `root/installs/<tool>` when that exists, and any other run, as a shim would, writes
+    /// `root/installing`, as a lazy tool's install would start.
+    fn fake_mise(root: &Path) -> PathBuf {
+        let body = format!(
+            "#!/bin/sh\nif [ \"$1\" = which ] && [ -x '{root}/installs/'\"$2\" ]; then echo '{root}/installs/'\"$2\"; exit 0; fi\n[ \"$1\" = which ] && exit 1\necho \"$0 $*\" >> '{root}/installing'\nexit 1\n",
+            root = root.display()
+        );
+        let mise = script(&root.join("bin"), "mise", &body);
+        std::fs::create_dir_all(root.join("mise/shims")).unwrap();
+        mise
+    }
+
+    #[test]
+    fn a_mise_shim_of_an_uninstalled_tool_is_never_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mise = fake_mise(root);
+        let shim = root.join("mise/shims/opencode");
+        std::os::unix::fs::symlink(&mise, &shim).unwrap();
+        let providers = Providers::new(
+            HashMap::from([(Provider::Opencode, shim.clone())]),
+            Clis::new(),
+        );
+        providers.refresh();
+        assert!(!root.join("installing").exists());
+        let opencode = of(&providers, &Provider::Opencode);
+        assert!(!opencode.installed);
+        assert_eq!(opencode.binary.as_deref(), Some(shim.to_str().unwrap()));
+        assert!(matches!(
+            resolve(&shim),
+            Target::Uninstalled {
+                manager: "mise",
+                ..
+            }
+        ));
+
+        // Once installed, the binary mise selects is probed, not the shim.
+        let real = script(&root.join("installs"), "opencode", VERSION_1);
+        assert_eq!(resolve(&shim), Target::Binary(real));
+        providers.refresh();
+        assert_eq!(
+            of(&providers, &Provider::Opencode).version.as_deref(),
+            Some("1.0.0")
+        );
+        assert!(!root.join("installing").exists());
+    }
+
+    #[test]
+    fn shim_dirs_are_recognised() {
+        for (dir, manager) in [
+            ("/home/a/.local/share/mise/shims", Some("mise")),
+            ("/home/a/.local/share/rtx/shims", Some("mise")),
+            ("/home/a/.asdf/shims", Some("asdf")),
+            ("/home/a/.proto/shims", Some("proto")),
+            ("/home/a/.local/bin", None),
+            ("/home/a/shims", None),
+        ] {
+            assert_eq!(shim_dir_manager(Path::new(dir)), manager, "{dir}");
+        }
     }
 }

@@ -63,11 +63,32 @@ impl Service {
 
 /// Installs and starts `service`.
 pub fn install(service: &Service) -> Result<()> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for warning in shim_warnings(&path) {
+            eprintln!("warning: {warning}");
+        }
+    }
     if MACOS {
         launchd::install(service)
     } else {
         systemd::install(service)
     }
+}
+
+/// A warning for each version manager's shim directory on `path`, the `PATH` the service
+/// keeps: the daemon finds CLIs through those shims, but never runs one whose tool is not
+/// installed, as that could install it.
+fn shim_warnings(path: &std::ffi::OsStr) -> Vec<String> {
+    std::env::split_paths(path)
+        .filter_map(|dir| {
+            let manager = crate::providers::shim_dir_manager(&dir)?;
+            Some(format!(
+                "PATH holds {}, {manager}'s shims; the daemon uses the CLIs {manager} has \
+                 installed but never runs a shim to install one",
+                dir.display()
+            ))
+        })
+        .collect()
 }
 
 /// Stops and removes `service`.
@@ -203,6 +224,16 @@ impl Services for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shim_dir_on_path_is_warned_about() {
+        let path =
+            std::ffi::OsStr::new("/home/a/.local/bin:/home/a/.local/share/mise/shims:/usr/bin");
+        let warnings = shim_warnings(path);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("/home/a/.local/share/mise/shims, mise's shims"));
+        assert!(shim_warnings(std::ffi::OsStr::new("/usr/bin")).is_empty());
+    }
 
     #[test]
     fn env_file_lines_are_name_value_pairs() {
