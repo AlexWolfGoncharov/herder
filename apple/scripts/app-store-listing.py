@@ -142,35 +142,38 @@ def contact(review: dict, environ: dict) -> dict | None:
     return found if all(found.values()) else None
 
 
-def newest_build(builds: dict, version: str) -> dict | None:
-    """The newest valid, unexpired build of `version` (its CFBundleShortVersionString), in a
+def newest_build(builds: dict) -> tuple[dict, str] | None:
+    """The newest valid, unexpired build and its version (its CFBundleShortVersionString), in a
     /v1/builds response that includes each build's preReleaseVersion.
 
     >>> def build(id, number, state, uploaded, expired=False):
     ...     return {"id": id, "relationships": {"preReleaseVersion": {"data": {"id": number}}},
     ...             "attributes": {"processingState": state, "uploadedDate": uploaded, "expired": expired}}
+    >>> versions = [{"type": "preReleaseVersions", "id": "v1", "attributes": {"version": "0.21.0"}},
+    ...             {"type": "preReleaseVersions", "id": "v2", "attributes": {"version": "0.22.0"}}]
     >>> response = {
     ...     "data": [build("old", "v1", "VALID", "2026-11-01T10:00:00-08:00"),
-    ...              build("new", "v1", "VALID", "2026-11-02T10:00:00-08:00"),
-    ...              build("processing", "v1", "PROCESSING", "2026-11-03T10:00:00-08:00"),
-    ...              build("expired", "v1", "VALID", "2026-11-04T10:00:00-08:00", expired=True),
-    ...              build("other", "v2", "VALID", "2026-11-05T10:00:00-08:00")],
-    ...     "included": [{"type": "preReleaseVersions", "id": "v1", "attributes": {"version": "0.21.0"}},
-    ...                  {"type": "preReleaseVersions", "id": "v2", "attributes": {"version": "0.22.0"}}]}
-    >>> newest_build(response, "0.21.0")["id"]
-    'new'
-    >>> newest_build(response, "0.22.0")["id"]
-    'other'
-    >>> newest_build(response, "0.23.0") is None
+    ...              build("new", "v2", "VALID", "2026-11-02T10:00:00-08:00"),
+    ...              build("processing", "v2", "PROCESSING", "2026-11-03T10:00:00-08:00"),
+    ...              build("expired", "v2", "VALID", "2026-11-04T10:00:00-08:00", expired=True),
+    ...              build("west", "v1", "VALID", "2026-11-02T12:00:00-08:00")],
+    ...     "included": versions}
+    >>> found, version = newest_build(response)
+    >>> found["id"], version
+    ('west', '0.21.0')
+    >>> newest_build({"data": [build("processing", "v2", "PROCESSING", "2026-11-03T10:00:00-08:00")],
+    ...               "included": versions}) is None
     True
     """
     versions = {i["id"]: i["attributes"]["version"] for i in builds.get("included", [])
                 if i["type"] == "preReleaseVersions"}
-    matching = [b for b in builds["data"]
-                if b["attributes"]["processingState"] == "VALID" and not b["attributes"]["expired"]
-                and versions.get((b["relationships"]["preReleaseVersion"]["data"] or {}).get("id")) == version]
+    valid = [b for b in builds["data"]
+             if b["attributes"]["processingState"] == "VALID" and not b["attributes"]["expired"]]
+    if not valid:
+        return None
     # Dates come with their offset, so they are compared as times, not as strings.
-    return max(matching, key=lambda b: datetime.fromisoformat(b["attributes"]["uploadedDate"]), default=None)
+    newest = max(valid, key=lambda b: datetime.fromisoformat(b["attributes"]["uploadedDate"]))
+    return newest, versions[newest["relationships"]["preReleaseVersion"]["data"]["id"]]
 
 
 class Listing:
@@ -240,18 +243,23 @@ class Listing:
                           {"appStoreVersion": to("appStoreVersions", self.version["id"])})
 
     def submit(self) -> None:
-        """Sets the newest valid build of the version on it and submits the version for review."""
+        """Names the version after the newest valid build, sets that build on it and submits the
+        version for review."""
         app, platform = self.listing["app"], self.listing["platform"]
-        number = self.version["attributes"]["versionString"]
+        builds = self.api.get(f"/v1/builds?filter[app]={app}&filter[preReleaseVersion.platform]={platform}"
+                              "&include=preReleaseVersion&sort=-uploadedDate&limit=50")
+        found = newest_build(builds)
+        if found is None:
+            sys.exit("no valid processed build: upload one (upload-testflight.sh ios) "
+                     "and wait for App Store Connect to process it")
+        build, number = found
+        # Builds carry the herder release; the version takes the newest build's number.
+        named = self.version["attributes"]["versionString"]
+        if named != number:
+            self.version = self.api.patch("appStoreVersions", self.version["id"], {"versionString": number})
+            print(f"renamed version {named} to {number}")
         self.review(required=True)
         print(f"set the App Review notes and contact on {number}")
-        builds = self.api.get(f"/v1/builds?filter[app]={app}&filter[preReleaseVersion.platform]={platform}"
-                              f"&filter[preReleaseVersion.version]={number}&include=preReleaseVersion"
-                              "&sort=-uploadedDate&limit=50")
-        build = newest_build(builds, number)
-        if build is None:
-            sys.exit(f"no valid processed build of {number}: upload one (upload-testflight.sh ios) "
-                     "and wait for App Store Connect to process it")
         self.api.patch("appStoreVersions", self.version["id"], relationships={"build": to("builds", build["id"])})
         print(f"set build {build['attributes']['version']} on {number}")
         # App Store Connect keeps one open submission per platform; one left from an earlier try
