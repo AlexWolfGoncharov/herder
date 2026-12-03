@@ -32,7 +32,7 @@ final class ScrollPerfTests: PerfTestCase {
         let session = row("A long transcript, still streaming")
         reveal(session)
         press(session)
-        XCTAssertTrue(app.descendants(matching: .any)["transcript"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["transcript"].firstMatch.waitForExistence(timeout: 15))
         // It opens at its end, so it scrolls up first.
         measureScrolling(up: true)
     }
@@ -42,7 +42,7 @@ final class ScrollPerfTests: PerfTestCase {
         let session = row("Roll out 30-day log retention")
         reveal(session)
         press(session)
-        XCTAssertTrue(app.descendants(matching: .any)["transcript"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["transcript"].firstMatch.waitForExistence(timeout: 15))
         measureScrolling(up: true)
     }
 
@@ -100,9 +100,7 @@ final class ScrollPerfTests: PerfTestCase {
     private func measureScrolling(up: Bool = false) {
         settle()
         #if os(macOS)
-        // The widest list on screen: the sidebar and the list pane are narrower than the screen's.
-        let list = app.scrollViews.allElementsBoundByIndex.filter(\.isHittable).max { $0.frame.width < $1.frame.width }
-        let target: XCUIElement = list ?? app.windows.firstMatch
+        let target = list
         #else
         let target: XCUIElement = app
         #endif
