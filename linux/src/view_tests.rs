@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
+use gtk::{gdk, glib};
 
 use herder_protocol::{
     AccountId, Answer, ApprovalDecision, ApprovalId, Bytes, CommandBody, CommandResult, EventBody,
@@ -1168,4 +1169,197 @@ fn a_machine_page_shows_its_sections_and_sends_their_changes() {
             .iter()
             .any(|(_, c)| matches!(c, CommandBody::SetResourceLimits { max_turns: 6 }))
     });
+}
+
+/// The dialog of type `D` the window shows.
+fn shown_dialog<D: IsA<gtk::Widget>>(window: &MainWindow) -> D {
+    let mut found: Vec<D> = Vec::new();
+    crate::window::find_all_for_test(window.root().upcast_ref(), &mut found);
+    found.pop().expect("the dialog")
+}
+
+/// The keys the cheat sheet shows, as `(title, key)`.
+fn cheat_sheet_keys(window: &MainWindow) -> Vec<(String, String)> {
+    window.act("win.cheat-sheet");
+    let sheet: adw::Dialog = shown_dialog(window);
+    assert_eq!(sheet.title(), "Keyboard Shortcuts");
+    let mut caps: Vec<gtk::ShortcutLabel> = Vec::new();
+    crate::window::find_all_for_test(sheet.upcast_ref(), &mut caps);
+    let keys = caps
+        .iter()
+        .map(|caps| {
+            let row = caps.parent().expect("its row");
+            let title = row
+                .first_child()
+                .and_downcast::<gtk::Label>()
+                .expect("its title");
+            (
+                title.label().to_string(),
+                caps.accelerator()
+                    .map(|key| key.to_string())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    sheet.close();
+    keys
+}
+
+#[gtk::test]
+fn the_cheat_sheet_lists_every_shortcut_by_group_with_its_key() {
+    let (window, _) = open("idle");
+    window.present();
+    let keys = cheat_sheet_keys(&window);
+    let key = |title: &str| {
+        keys.iter()
+            .find(|(each, _)| each == title)
+            .map(|(_, key)| key.as_str())
+    };
+    assert_eq!(key("New Session"), Some("<Control>n"));
+    assert_eq!(key("Reconnect"), Some("<Control>r"));
+    assert_eq!(key("Keyboard Shortcuts"), Some("<Control>slash"));
+    assert_eq!(
+        key("Collapse or Expand the Sidebar"),
+        Some("<Shift><Control>backslash")
+    );
+    assert_eq!(key("Board"), Some("<Control>1"));
+    assert_eq!(key("Integrations"), Some("<Control>4"));
+    assert_eq!(key("Send"), Some("Return"));
+    assert_eq!(key("New Line"), Some("<Shift>Return"));
+
+    window.act("win.cheat-sheet");
+    let texts = window.window_texts();
+    for heading in [
+        "GENERAL",
+        "VIEW",
+        "GO",
+        "COMPOSER",
+        "Change them in Settings (Ctrl+,)",
+    ] {
+        assert!(has(&texts, heading), "{heading} in {texts:?}");
+    }
+}
+
+#[gtk::test]
+fn settings_rebinds_clears_resets_and_refuses_a_key_another_has() {
+    use glib::translate::IntoGlib;
+
+    let (window, _) = open("idle");
+    window.present();
+    window.act("win.settings");
+    let settings: adw::PreferencesDialog = shown_dialog(&window);
+    let row_buttons = |title: &str| {
+        let mut rows: Vec<adw::ActionRow> = Vec::new();
+        crate::window::find_all_for_test(settings.upcast_ref(), &mut rows);
+        let row = rows
+            .into_iter()
+            .find(|row| row.title() == title)
+            .expect("the shortcut's row");
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(row.upcast_ref(), &mut buttons);
+        // The recorder, Clear and the reset.
+        (buttons[0].clone(), buttons[1].clone(), buttons[2].clone())
+    };
+    let press = |key: gdk::Key, modifiers: gdk::ModifierType| {
+        let keys = settings
+            .observe_controllers()
+            .into_iter()
+            .filter_map(|controller| controller.ok().and_downcast::<gtk::EventControllerKey>())
+            .next_back()
+            .expect("the recorder's keys");
+        keys.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0u32, &modifiers]);
+    };
+    let restore = || {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(settings.upcast_ref(), &mut buttons);
+        buttons
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some("Restore Defaults"))
+            .expect("Restore Defaults")
+    };
+    let (record, _, reset) = row_buttons("Reconnect");
+    assert!(!reset.is_sensitive());
+    assert!(!restore().is_sensitive());
+
+    // Ctrl+N is New Session's: refused, saying so.
+    record.emit_clicked();
+    assert_eq!(record.label().as_deref(), Some("Press Shortcut"));
+    press(gdk::Key::n, gdk::ModifierType::CONTROL_MASK);
+    assert!(
+        has(
+            &window.window_texts(),
+            "Ctrl+N is New Session’s. Change that one first."
+        ),
+        "{:?}",
+        window.window_texts()
+    );
+
+    // Ctrl+Shift+R is free: Reconnect has it now, in the cheat sheet too.
+    record.emit_clicked();
+    press(gdk::Key::Control_L, gdk::ModifierType::CONTROL_MASK);
+    press(
+        gdk::Key::R,
+        gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK,
+    );
+    assert!(reset.is_sensitive());
+    assert!(restore().is_sensitive());
+    settings.close();
+    let keys = cheat_sheet_keys(&window);
+    assert!(keys.contains(&("Reconnect".to_owned(), "<Shift><Control>r".to_owned())));
+
+    window.act("win.settings");
+    let settings: adw::PreferencesDialog = shown_dialog(&window);
+    let mut rows: Vec<adw::ActionRow> = Vec::new();
+    crate::window::find_all_for_test(settings.upcast_ref(), &mut rows);
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    let hub = rows
+        .iter()
+        .find(|row| row.title() == "Hub")
+        .expect("Hub's row");
+    crate::window::find_all_for_test(hub.upcast_ref(), &mut buttons);
+    // Clear: Hub has no key, and its recorder offers to record one.
+    buttons[1].emit_clicked();
+    assert_eq!(buttons[0].label().as_deref(), Some("Record Shortcut"));
+    assert!(!buttons[1].is_sensitive());
+    settings.close();
+    assert!(cheat_sheet_keys(&window).contains(&("Hub".to_owned(), String::new())));
+
+    // Reset puts Reconnect back; Restore Defaults puts back the rest.
+    window.act("win.settings");
+    let settings: adw::PreferencesDialog = shown_dialog(&window);
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(settings.upcast_ref(), &mut buttons);
+    let mut rows: Vec<adw::ActionRow> = Vec::new();
+    crate::window::find_all_for_test(settings.upcast_ref(), &mut rows);
+    let reconnect = rows
+        .iter()
+        .find(|row| row.title() == "Reconnect")
+        .expect("its row");
+    let mut its: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(reconnect.upcast_ref(), &mut its);
+    its[2].emit_clicked();
+    buttons
+        .iter()
+        .find(|button| button.label().as_deref() == Some("Restore Defaults"))
+        .expect("Restore Defaults")
+        .emit_clicked();
+    settings.close();
+    let keys = cheat_sheet_keys(&window);
+    assert!(keys.contains(&("Reconnect".to_owned(), "<Control>r".to_owned())));
+    assert!(keys.contains(&("Hub".to_owned(), "<Control>3".to_owned())));
+}
+
+#[gtk::test]
+fn the_go_and_view_shortcuts_pick_their_section_and_fold_the_sidebar() {
+    let (window, _) = open("idle");
+    window.act("win.go-hub");
+    assert_eq!(window.main_page(), "hub");
+    window.act("win.go-chats");
+    assert_eq!(window.main_page(), "tasks");
+    assert_eq!(window.list_title().0, "Chats");
+    window.act("win.go-board");
+    assert_eq!(window.list_title().0, "Board");
+    let shown = window.shows_sidebar();
+    window.act("win.toggle-sidebar");
+    assert_eq!(window.shows_sidebar(), !shown);
 }

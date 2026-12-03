@@ -546,13 +546,13 @@ linux = { todo = "P26.54" }
 id = "cheat-sheet"
 name = "Shortcuts cheat sheet"
 apple = "CheatSheet"
-linux = { todo = "P26.55" }
+linux = "linux/src/shortcuts.rs:cheat_sheet"
 
 [[screen]]
 id = "shortcut-settings"
 name = "Settings: Shortcuts"
 apple = "ShortcutsSettings"
-linux = { todo = "P26.55" }
+linux = "linux/src/shortcuts.rs:ShortcutsSettings"
 
 [[screen]]
 id = "diagnostics-ask"

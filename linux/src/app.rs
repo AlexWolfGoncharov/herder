@@ -133,8 +133,6 @@ fn connect(app: &adw::Application, window: &MainWindow, client: Client) {
     let woken = client.clone();
     reconnect.connect_activate(move |_, _| woken.wake());
     app.add_action(&reconnect);
-    app.set_accels_for_action("app.reconnect", &["<Control>r"]);
-    app.set_accels_for_action("win.new-session", &["<Control>n"]);
 
     // A desktop app is not backgrounded; quitting is when the offline cache must be saved.
     app.connect_shutdown(move |_| client.suspend());
