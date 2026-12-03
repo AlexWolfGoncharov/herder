@@ -516,25 +516,25 @@ linux = { todo = "P26.52" }
 id = "project-settings"
 name = "Project settings"
 apple = "ProjectSettingsPage"
-linux = { todo = "P26.53" }
+linux = "linux/src/project_settings.rs:ProjectSettings"
 
 [[screen]]
 id = "skills"
 name = "Skills"
 apple = "SkillsView"
-linux = { todo = "P26.53" }
+linux = "linux/src/skills.rs:SkillsPage"
 
 [[screen]]
 id = "skill-editor"
 name = "Edit a skill"
 apple = "SkillEditorSheet"
-linux = { todo = "P26.53" }
+linux = "linux/src/skills.rs:skill_editor"
 
 [[screen]]
 id = "skill-import"
 name = "Import skills"
 apple = "SkillImportSheet"
-linux = { todo = "P26.53" }
+linux = "linux/src/skills.rs:skill_import"
 
 [[screen]]
 id = "activity"

@@ -1363,3 +1363,242 @@ fn the_go_and_view_shortcuts_pick_their_section_and_fold_the_sidebar() {
     window.act("win.toggle-sidebar");
     assert_eq!(window.shows_sidebar(), !shown);
 }
+
+/// The commands a window sent, with their machines.
+type Sent = Rc<RefCell<Vec<(HostId, CommandBody)>>>;
+
+/// A window over the skills fleet, and the commands it sends with their machines.
+fn skills_window() -> (MainWindow, Sent) {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |host_id, command| {
+        log.borrow_mut().push((host_id, command));
+        Box::pin(async { Ok(CommandResult::Applied) })
+    }));
+    window.show_machines(&crate::screenshots::skills_fleet());
+    window.root().present();
+    (window, sent)
+}
+
+/// The dialog the window shows on top.
+fn top_dialog(window: &MainWindow) -> adw::Dialog {
+    let mut found: Vec<adw::Dialog> = Vec::new();
+    crate::window::find_all_for_test(window.root().upcast_ref(), &mut found);
+    found.pop().expect("the dialog")
+}
+
+/// The entry row titled `title` in `widget`.
+fn entry(widget: &impl IsA<gtk::Widget>, title: &str) -> adw::EntryRow {
+    let mut rows: Vec<adw::EntryRow> = Vec::new();
+    crate::window::find_all_for_test(widget.upcast_ref(), &mut rows);
+    rows.into_iter()
+        .find(|row| row.title() == title)
+        .unwrap_or_else(|| panic!("no entry {title}"))
+}
+
+#[gtk::test]
+fn skills_lists_the_library_and_its_switches_and_writes_through_the_sheets() {
+    let (window, sent) = skills_window();
+    window.pick_for_test(crate::lists::Section::Skills);
+    let skills = window.skills();
+    assert_eq!(skills.tab_titles(), ["Library 2", "Account 1", "Project 1"]);
+    let texts = skills.texts();
+    for wanted in [
+        "review-pr",
+        "Review a pull request for bugs and style",
+        "Claude, Codex",
+        "git@github.com:acme/skills.git",
+        "laptop is behind",
+        "pdf",
+        "Claude (work) · devbox",
+        "release-notes",
+        ".claude/skills/release-notes",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+
+    // review-pr's switch on laptop turns it on there only; deploy is not on laptop yet.
+    let rows = skills.rows(crate::skills::Tab::Library);
+    let switch = rows
+        .iter()
+        .filter_map(|row| row.clone().downcast::<adw::SwitchRow>().ok())
+        .find(|row| {
+            row.title() == "laptop"
+                && row
+                    .parent()
+                    .and_then(|p| p.ancestor(adw::ExpanderRow::static_type()))
+                    .and_downcast::<adw::ExpanderRow>()
+                    .is_some_and(|e| e.title() == "review-pr")
+        })
+        .expect("review-pr on laptop");
+    assert!(!switch.is_active());
+    switch.set_active(true);
+    until("the switch is sent", || !sent.borrow().is_empty());
+    assert_eq!(
+        sent.borrow().last(),
+        Some(&(
+            HostId::new("laptop"),
+            CommandBody::SetSkillEnabled {
+                name: "review-pr".to_owned(),
+                enabled: true
+            }
+        ))
+    );
+    assert!(has(&skills.texts(), "laptop is behind; pull to get deploy"));
+
+    // New Skill writes a SKILL.md through devbox, which laptop pulls from.
+    let (pull, import, new_skill) = skills.header_buttons();
+    assert!(pull.is_visible() && import.is_visible() && new_skill.is_visible());
+    new_skill.emit_clicked();
+    let editor: adw::Dialog = top_dialog(&window);
+    assert!(has(&window.window_texts(), "Agents use it as `$name`."));
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(editor.upcast_ref(), &mut buttons);
+    let save = buttons
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Save"))
+        .expect("Save");
+    assert!(!save.is_sensitive());
+    entry(&editor, "Name").set_text("Bad Name");
+    entry(&editor, "Description").set_text("Summarise a thread");
+    assert!(!save.is_sensitive());
+    entry(&editor, "Name").set_text("summarise");
+    assert!(save.is_sensitive());
+    sent.borrow_mut().clear();
+    save.emit_clicked();
+    until("the skill is sent", || !sent.borrow().is_empty());
+    let (host_id, command) = sent.borrow()[0].clone();
+    assert_eq!(host_id, HostId::new("devbox"));
+    let CommandBody::PutSkill { name, files } = command else {
+        panic!("{command:?}");
+    };
+    assert_eq!(name, "summarise");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "SKILL.md");
+    assert_eq!(
+        String::from_utf8_lossy(&files[0].data.0),
+        "---\nname: summarise\ndescription: Summarise a thread\n---\n\n\n"
+    );
+    assert_eq!(sent.borrow().len(), 1);
+
+    // Import from git.
+    import.emit_clicked();
+    let sheet: adw::Dialog = top_dialog(&window);
+    let mut toggles: Vec<gtk::ToggleButton> = Vec::new();
+    crate::window::find_all_for_test(sheet.upcast_ref(), &mut toggles);
+    toggles
+        .iter()
+        .find(|t| t.label().as_deref() == Some("Git"))
+        .expect("Git")
+        .set_active(true);
+    entry(&sheet, "https://github.com/you/skills.git").set_text("https://github.com/acme/more.git");
+    entry(
+        &sheet,
+        "skills/review-pr, or empty for the whole repository",
+    )
+    .set_text("skills/lint");
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(sheet.upcast_ref(), &mut buttons);
+    sent.borrow_mut().clear();
+    buttons
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Import"))
+        .expect("Import")
+        .emit_clicked();
+    until("the import is sent", || !sent.borrow().is_empty());
+    assert_eq!(
+        sent.borrow()[0].1,
+        CommandBody::ImportSkill {
+            git_url: "https://github.com/acme/more.git".to_owned(),
+            path: Some("skills/lint".to_owned()),
+        }
+    );
+
+    // Delete, once confirmed.
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    for row in skills.rows(crate::skills::Tab::Library) {
+        crate::window::find_all_for_test(row.upcast_ref(), &mut buttons);
+    }
+    buttons
+        .iter()
+        .find(|b| b.tooltip_text().as_deref() == Some("Delete deploy"))
+        .expect("Delete deploy")
+        .emit_clicked();
+    assert!(has(&window.window_texts(), "Delete deploy?"));
+    sent.borrow_mut().clear();
+    window.respond("delete");
+    until("the delete is sent", || !sent.borrow().is_empty());
+    assert_eq!(
+        sent.borrow()[0],
+        (
+            HostId::new("devbox"),
+            CommandBody::DeleteSkill {
+                name: "deploy".to_owned()
+            }
+        )
+    );
+}
+
+#[gtk::test]
+fn a_projects_settings_show_where_it_is_and_send_their_changes() {
+    let (window, sent) = skills_window();
+    window.pick_for_test(crate::lists::Section::Project(
+        herder_protocol::ProjectId::new("github.com/acme/web"),
+    ));
+    let settings = window.open_project_settings_for_test();
+    assert_eq!(settings.subtitle(), "On 1 machine · github.com/acme/web");
+    let texts = window.window_texts();
+    for wanted in [
+        "Appearance",
+        "None found in the clone",
+        "New sessions",
+        "What agents may do without asking",
+        "Most room left",
+        "Machines",
+        "/home/dev/src/web",
+        "1 session",
+        "Not cloned · clones git@github.com:acme/web.git into its projects folder",
+        "1 checked-in skill",
+        "Danger zone",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    let rows = settings.rows();
+    let private = rows
+        .iter()
+        .filter_map(|row| row.clone().downcast::<adw::SwitchRow>().ok())
+        .find(|row| row.title() == "Keep artifacts private")
+        .expect("the switch");
+    private.set_active(true);
+    until("the settings are sent", || !sent.borrow().is_empty());
+    assert!(matches!(
+        &sent.borrow()[0],
+        (host, CommandBody::SetProjectSettings { name: Some(name), private_artifacts: true, .. })
+            if host == &HostId::new("devbox") && name == "web"
+    ));
+
+    // laptop can clone it.
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    for row in &rows {
+        crate::window::find_all_for_test(row.upcast_ref(), &mut buttons);
+    }
+    sent.borrow_mut().clear();
+    buttons
+        .iter()
+        .find(|b| b.label().as_deref() == Some("Clone"))
+        .expect("Clone")
+        .emit_clicked();
+    until("the clone is sent", || !sent.borrow().is_empty());
+    assert_eq!(
+        sent.borrow()[0],
+        (
+            HostId::new("laptop"),
+            CommandBody::CloneProject {
+                url: "git@github.com:acme/web.git".to_owned(),
+                path: None
+            }
+        )
+    );
+}

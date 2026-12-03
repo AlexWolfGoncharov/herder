@@ -35,6 +35,8 @@ pub enum Section {
     Hub,
     /// Integrations: the machines' bots and the catalog.
     Integrations,
+    /// Skills: the library, the accounts' and the projects' skills.
+    Skills,
 }
 
 /// A project as the sidebar lists it, merged across machines.
@@ -403,7 +405,7 @@ impl Lists<'_> {
             Section::Board => !head.chat,
             Section::Chats => head.chat,
             Section::Project(id) => self.project_of(machine, head).as_ref() == Some(id),
-            Section::Hub | Section::Integrations => false,
+            Section::Hub | Section::Integrations | Section::Skills => false,
         }
     }
 
