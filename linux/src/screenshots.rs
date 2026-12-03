@@ -851,3 +851,28 @@ fn composer_screenshots() {
         window.root().close();
     }
 }
+
+/// The cheat sheet and Settings → Shortcuts over the demo fleet:
+/// `cargo test -p herder-gtk shortcuts_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-shortcuts/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn shortcuts_screenshots() {
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("linux-shortcuts");
+    let window = demo_window(&client);
+    let shown = |name: &str| {
+        window.act(name);
+        settle(Duration::from_millis(800));
+        let mut dialogs: Vec<adw::Dialog> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
+        dialogs.pop().expect("the dialog")
+    };
+    let sheet = shown("win.cheat-sheet");
+    capture(&sheet, &dir.join("cheat-sheet.png"));
+    sheet.close();
+    settle(Duration::from_millis(400));
+    capture(&shown("win.settings"), &dir.join("settings-shortcuts.png"));
+}

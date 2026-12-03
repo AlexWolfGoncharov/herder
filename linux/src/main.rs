@@ -15,6 +15,7 @@
 //! - `session_view`, `transcript`, `tools`, `markdown`: the open session, its transcript and
 //!   composer.
 //! - `images`: images attached to prompts, their thumbnails and the full-size viewer.
+//! - `shortcuts`: the keyboard shortcuts, their cheat sheet and Settings → Shortcuts.
 //! - `theme`: the colour tokens and the rules that use them.
 //!
 //! GTK and libadwaita are Linux's, so on any other OS the binary only says where it runs and
@@ -50,6 +51,8 @@ mod screenshots;
 mod session;
 #[cfg(target_os = "linux")]
 mod session_view;
+#[cfg(target_os = "linux")]
+mod shortcuts;
 #[cfg(target_os = "linux")]
 mod theme;
 #[cfg(target_os = "linux")]

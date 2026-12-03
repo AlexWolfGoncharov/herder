@@ -23,6 +23,7 @@ use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Task}
 use crate::machines::MachineOps;
 use crate::session::Session;
 use crate::session_view::{Sender, SessionView};
+use crate::shortcuts::{self, Keymap};
 
 /// How long the lists wait to redraw after a change, so a burst redraws once.
 const REDRAW: Duration = Duration::from_millis(120);
@@ -61,6 +62,8 @@ pub struct MainWindow {
     hub: HubPage,
     integrations: IntegrationsPage,
     integrations_row: gtk::ListBoxRow,
+    /// The keys the shortcuts have, which Settings rebinds.
+    keymap: Rc<RefCell<Keymap>>,
     state: Rc<RefCell<State>>,
 }
 
@@ -144,6 +147,15 @@ impl MainWindow {
             .action_name("app.reconnect")
             .build();
         reconnect.add_css_class("flat");
+        let menu = gtk::gio::Menu::new();
+        menu.append(Some("Settings"), Some("win.settings"));
+        menu.append(Some("Keyboard Shortcuts"), Some("win.cheat-sheet"));
+        let main_menu = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .tooltip_text("Main Menu")
+            .menu_model(&menu)
+            .build();
+        main_menu.add_css_class("flat");
         let sidebar_header = adw::HeaderBar::builder()
             .show_title(false)
             .show_end_title_buttons(false)
@@ -151,6 +163,7 @@ impl MainWindow {
         let brand = gtk::Label::new(Some("herder"));
         brand.add_css_class("brand");
         sidebar_header.pack_start(&brand);
+        sidebar_header.pack_end(&main_menu);
         sidebar_header.pack_end(&new_session);
         sidebar_header.pack_end(&reconnect);
         let sidebar_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -350,8 +363,13 @@ impl MainWindow {
             hub,
             integrations,
             integrations_row,
+            // The app's own keys are kept; a test's window keeps the defaults.
+            keymap: Rc::new(RefCell::new(Keymap::load(app.map(|_| Keymap::path())))),
             state: Rc::default(),
         };
+        if let Some(app) = app {
+            this.keymap.borrow().apply(app.upcast_ref(), false);
+        }
 
         let shell = this.shell.clone();
         show_sidebar.connect_clicked(move |_| shell.set_show_sidebar(true));
@@ -396,6 +414,7 @@ impl MainWindow {
         let action = gtk::gio::SimpleAction::new("new-session", None);
         action.connect_activate(move |_, _| creator.new_session());
         this.window.add_action(&action);
+        this.add_shortcut_actions();
         let remover = this.clone();
         this.hub
             .set_remove_account(Rc::new(move |host_id, account_id| {
@@ -420,6 +439,45 @@ impl MainWindow {
             .set_toast(Rc::new(move |message| toaster.toast(message)));
         this.pick(Section::Board);
         this
+    }
+
+    /// The actions the shortcuts and the main menu activate, beyond New Session.
+    fn add_shortcut_actions(&self) {
+        let add = |name: &str, activate: Box<dyn Fn(&Self)>| {
+            let action = gtk::gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| activate(&this));
+            self.window.add_action(&action);
+        };
+        add(
+            "cheat-sheet",
+            Box::new(|this| {
+                shortcuts::cheat_sheet(&this.keymap.borrow()).present(Some(&this.window));
+            }),
+        );
+        add(
+            "settings",
+            Box::new(|this| {
+                shortcuts::settings(Rc::clone(&this.keymap), this.window.application())
+                    .present(Some(&this.window));
+            }),
+        );
+        add(
+            "toggle-sidebar",
+            Box::new(|this| this.shell.set_show_sidebar(!this.shell.shows_sidebar())),
+        );
+        add("go-board", Box::new(|this| this.pick(Section::Board)));
+        add("go-chats", Box::new(|this| this.pick(Section::Chats)));
+        add("go-hub", Box::new(|this| this.pick(Section::Hub)));
+        add(
+            "go-integrations",
+            Box::new(|this| {
+                // Only owners have it.
+                if this.integrations_row.is_visible() {
+                    this.pick(Section::Integrations);
+                }
+            }),
+        );
     }
 
     /// Signs this device in from a herder:// link opened with the app.
@@ -1715,6 +1773,23 @@ impl MainWindow {
         let mut dialogs = Vec::new();
         find_all(self.window.upcast_ref(), &mut dialogs);
         dialogs.pop().expect("a dialog")
+    }
+
+    /// Activates the window's action `name`, as its shortcut or menu item does.
+    pub fn act(&self, name: &str) {
+        WidgetExt::activate_action(&self.window, name, None).expect("the action");
+    }
+
+    /// What the main pane shows: `tasks`, `hub` or `integrations`.
+    pub fn main_page(&self) -> String {
+        self.main
+            .visible_child_name()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    pub fn shows_sidebar(&self) -> bool {
+        self.shell.shows_sidebar()
     }
 
     /// Whether the window shows Welcome rather than the fleet.
