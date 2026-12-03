@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in herder does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. herder session new ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: herder version
+      description: The output of `herder --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Daemon
+        - Terminal UI
+        - Mac app
+        - iPhone app
+        - Linux app
+        - Hub
+        - Slack or Telegram
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: Ubuntu 24.04 x86_64, macOS 26.1, iOS 26.1, ...
+  - type: textarea
+    id: doctor
+    attributes:
+      label: herder doctor output
+      description: Remove anything private before you paste it.
+      render: text
