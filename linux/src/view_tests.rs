@@ -199,6 +199,41 @@ fn a_question_is_answered_by_a_choice_or_in_words() {
 }
 
 #[gtk::test]
+fn a_long_questions_text_scrolls_and_its_choices_stay_in_view() {
+    let (window, _) = open("long-question");
+    window.present();
+    window.set_size(420, 700);
+    settle(Duration::from_millis(400));
+    let card = window.session_view().request_box();
+    let mut scrolls: Vec<gtk::ScrolledWindow> = Vec::new();
+    crate::window::find_all_for_test(&card, &mut scrolls);
+    let text = scrolls
+        .iter()
+        .find(|scroll| scroll.has_css_class("question-text"))
+        .expect("the question's text scrolls");
+    assert!(
+        text.height() <= crate::session_view::QUESTION_HEIGHT + 2,
+        "the question's text is {} tall",
+        text.height()
+    );
+    assert!(
+        text.height() >= 60,
+        "the question shows {} of its text",
+        text.height()
+    );
+    let mut lists: Vec<gtk::ListBox> = Vec::new();
+    crate::window::find_all_for_test(&card, &mut lists);
+    let choices = lists.first().expect("the choices are shown");
+    assert!(choices.is_mapped() && choices.height() > 0);
+    for scroll in &scrolls {
+        assert!(
+            !choices.is_ancestor(scroll),
+            "the choices scroll with the question's text"
+        );
+    }
+}
+
+#[gtk::test]
 fn the_composer_sends_prompts_which_wait_marked_until_they_join() {
     let (window, sent) = open("chat");
     let view = window.session_view();

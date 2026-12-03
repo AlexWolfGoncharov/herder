@@ -39,25 +39,27 @@ struct RequestCard: View {
                         if showsSession { sessionLink }
                         reasonLines
                     }))
+            } else if case .question(let text, let labels, let multiSelect) = request.kind {
+                header
+                if showsSession { sessionLink }
+                questionAsk(QuestionText(text, choices: labels), multiSelect: multiSelect)
             } else {
                 header
                 if showsSession { sessionLink }
-                // A long question scrolls under the header rather than pushing it out of view.
+                // A long approval scrolls under the header rather than pushing it out of view.
                 ViewThatFits(in: .vertical) {
-                    content
-                    ScrollView { content }.frame(maxHeight: 360)
+                    approval
+                    ScrollView { approval }.frame(maxHeight: 360)
                 }
                 // Outside the scroll, so short of room (the keyboard up under a pinned card) the
                 // approval's text gives way and Allow and Deny stay.
-                if case .approval = request.kind {
-                    HStack(spacing: 10) {
-                        ActionButton(title: "Deny", style: .secondary) { await fleet.answer(request, allow: false) }
-                        ActionButton(title: "Allow", style: .primary) {
-                            if let secret = request.secret {
-                                await fleet.storeSecret(request, secret, in: storeSet ?? secret.set)
-                            } else {
-                                await fleet.answer(request, allow: true)
-                            }
+                HStack(spacing: 10) {
+                    ActionButton(title: "Deny", style: .secondary) { await fleet.answer(request, allow: false) }
+                    ActionButton(title: "Allow", style: .primary) {
+                        if let secret = request.secret {
+                            await fleet.storeSecret(request, secret, in: storeSet ?? secret.set)
+                        } else {
+                            await fleet.answer(request, allow: true)
                         }
                     }
                 }
@@ -124,7 +126,8 @@ struct RequestCard: View {
         .foregroundStyle(Theme.accent)
     }
 
-    private var content: some View {
+    /// What an approval asks; its Allow and Deny are under it, outside its scroll.
+    private var approval: some View {
         VStack(alignment: .leading, spacing: 12) {
             switch request.kind {
             case .approval where request.secret != nil:
@@ -138,45 +141,78 @@ struct RequestCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.raised, in: .rect(cornerRadius: 8))
                 reasonLines
-            case .question(let text, let labels, let multiSelect):
-                let question = QuestionText(text, choices: labels)
+            case .question:
+                // A question is asked by `questionAsk`.
+                EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A question as the card asks it: short of room (the keyboard up under a pinned card, a
+    /// long transcript, a long question) the text gives way, down to a few lines that scroll, and
+    /// the choices, Submit and the answer field stay in full view. Only when the choices alone
+    /// overflow do they scroll too, and Submit still stays.
+    private func questionAsk(_ question: QuestionText, multiSelect: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Scrolled to its end, where the question itself usually is; the transcript above
+            // has it whole too.
+            FitsOrScrolls(least: Self.questionLeast, most: 220, anchor: .bottom) {
                 MarkdownText(text: question.body)
-                reasonLines
-                VStack(spacing: 6) {
-                    ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
-                        if multiSelect {
-                            ChoiceButton(index: index + 1, choice: choice, ticked: picks.ticked.contains(index)) {
-                                picks.toggle(index)
-                            }
-                        } else {
-                            ChoiceButton(index: index + 1, choice: choice) {
-                                guard !answering else { return }
-                                answering = true
-                                await fleet.answer(request, with: .choice(index: UInt32(index)))
-                                answering = false
-                            }
-                            .disabled(answering)
-                            .opacity(answering ? 0.5 : 1)
-                        }
-                    }
-                    if multiSelect, !labels.isEmpty {
-                        ActionButton(title: "Submit", style: .primary) {
-                            if let answer = picks.answer { await fleet.answer(request, with: answer) }
-                        }
-                        .disabled(picks.answer == nil)
-                        .opacity(picks.answer == nil ? 0.5 : 1)
-                        .accessibilityIdentifier("submit-choices")
-                    }
-                    if !answersInComposer { answerField }
+            }
+            reasonLines.fixedSize(horizontal: false, vertical: true)
+            if !question.choices.isEmpty {
+                // Laid out before the text, so the choices take the room they need first.
+                FitsOrScrolls(least: ChoiceButton.height * 2 + 6, most: .infinity) {
+                    choiceList(question.choices, multiSelect: multiSelect)
                 }
-                if answersInComposer, !labels.isEmpty {
+                .layoutPriority(1)
+            }
+            Group {
+                if multiSelect, !question.choices.isEmpty {
+                    ActionButton(title: "Submit", style: .primary) {
+                        if let answer = picks.answer { await fleet.answer(request, with: answer) }
+                    }
+                    .disabled(picks.answer == nil)
+                    .opacity(picks.answer == nil ? 0.5 : 1)
+                    .accessibilityIdentifier("submit-choices")
+                }
+                if !answersInComposer {
+                    answerField
+                } else if !question.choices.isEmpty {
                     Label("Or type your own answer below", systemImage: "arrow.down")
                         .font(.footnote)
                         .foregroundStyle(Theme.tertiary)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The least of the question's text the card shows: about three lines.
+    private static let questionLeast: CGFloat = 66
+
+    private func choiceList(_ choices: [QuestionText.Choice], multiSelect: Bool) -> some View {
+        VStack(spacing: 6) {
+            ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                if multiSelect {
+                    ChoiceButton(index: index + 1, choice: choice, ticked: picks.ticked.contains(index)) {
+                        picks.toggle(index)
+                    }
+                } else {
+                    ChoiceButton(index: index + 1, choice: choice) {
+                        guard !answering else { return }
+                        answering = true
+                        await fleet.answer(request, with: .choice(index: UInt32(index)))
+                        answering = false
+                    }
+                    .disabled(answering)
+                    .opacity(answering ? 0.5 : 1)
+                }
+            }
+        }
     }
 
     /// The user's own answer, sent with Return or the arrow.
@@ -251,6 +287,25 @@ struct RequestCard: View {
         }
         if let note = request.note {
             Text("The primary says: \(note)").font(.footnote).italic().foregroundStyle(Theme.secondary)
+        }
+    }
+}
+
+/// `content` whole when it fits, else scrolling in at least `least` and at most `most` points.
+private struct FitsOrScrolls<Content: View>: View {
+    let least: CGFloat
+    let most: CGFloat
+    /// Where it starts scrolled to.
+    var anchor: UnitPoint = .top
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+                .defaultScrollAnchor(anchor, for: .initialOffset)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(minHeight: least, maxHeight: most)
         }
     }
 }
