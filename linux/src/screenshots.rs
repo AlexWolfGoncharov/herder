@@ -223,6 +223,23 @@ fn first_turn() -> Vec<(i64, Option<&'static str>, EventBody)> {
     ]
 }
 
+/// A question long enough to scroll in its pinned card, its choices described under it.
+pub const LONG_QUESTION: &str = "The Watch app can talk to the daemon through the iPhone app \
+(WatchConnectivity), with no server or protocol changes. Notifications and the widget need an \
+Apple push relay on the hub, which is its own piece of work, and a complication needs the \
+timeline the widget already builds. Recording on the Watch and sending the audio to the phone \
+works offline, but transcribing it there needs the phone in reach.
+
+The relay and push would each take a week; the standalone app needs the hub reachable from \
+the internet, which most homelabs are not, and its own login on the Watch.
+
+Which should the first version ship?
+
+- **Phone relay only (Recommended)**: Ship the voice session through the phone; no hub work
+- **Phone relay and push**: Also build the push relay, so the Watch wakes on a question
+- **Standalone Watch app**: The Watch talks to the hub over Wi-Fi or cellular itself
+- **Mock only**: A clickable mock in the Mac app, to decide before building anything";
+
 /// The api session at one of the moments the screenshots show.
 pub fn moment(name: &str) -> (SessionStatus, SessionUpdate) {
     let mut bodies = first_turn();
@@ -330,6 +347,34 @@ pub fn moment(name: &str) -> (SessionStatus, SessionUpdate) {
                     choices: vec![
                         "h2 under Reference".to_owned(),
                         "h1, its own page".to_owned(),
+                    ],
+                    routed_to: Route::User,
+                    multi_select: false,
+                    reason: None,
+                },
+            ));
+            SessionStatus::NeedsYou
+        }
+        "long-question" => {
+            bodies.push((
+                40,
+                None,
+                EventBody::TurnStarted {
+                    turn_id: TurnId::new("t2"),
+                },
+            ));
+            bodies.push((
+                30,
+                None,
+                EventBody::QuestionAsked {
+                    question_id: QuestionId::new("q1"),
+                    turn_id: TurnId::new("t2"),
+                    text: LONG_QUESTION.to_owned(),
+                    choices: vec![
+                        "Phone relay only (Recommended)".to_owned(),
+                        "Phone relay and push".to_owned(),
+                        "Standalone Watch app".to_owned(),
+                        "Mock only".to_owned(),
                     ],
                     routed_to: Route::User,
                     multi_select: false,
@@ -630,4 +675,34 @@ fn welcome_screenshot() {
     window.set_size(1440, 900);
     settle(Duration::from_millis(1500));
     capture(&window.root(), &dir.join("welcome.png"));
+}
+
+/// A long question pinned over the session, its text scrolled to its end and its choices in
+/// view, at the window's full and narrow widths:
+/// `cargo test -p herder-gtk question_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-question/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn question_screenshots() {
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("linux-question");
+    let window = MainWindow::new(None);
+    let (status, update) = moment("long-question");
+    window.show_machines(&machines(status));
+    let key = SessionKey {
+        host_id: herder_protocol::HostId::new("h1"),
+        session_id: herder_protocol::SessionId::new("s-api"),
+    };
+    window.apply(&key, &update);
+    window.open(&key);
+    window.present();
+    for (width, height, name) in [(1100, 760, "wide"), (420, 760, "narrow")] {
+        window.set_size(width, height);
+        settle(Duration::from_millis(1200));
+        capture(&window.root(), &dir.join(format!("question-{name}.png")));
+    }
 }

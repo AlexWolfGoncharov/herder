@@ -73,6 +73,76 @@ import AppKit
         #expect(Self.inFullView(field, in: host), "the value field is cut off or scrolled out of view")
     }
 
+    /// A question pinned above a session's composer: long with four choices that say what they
+    /// mean, short, multi-select with Submit, and the long ones squeezed to the room a pinned
+    /// card has over a long transcript and with the keyboard up; as wide as on the Mac and on an
+    /// iPhone. With `HERDER_SCREENSHOT_DIR` set, each is written there as
+    /// `question-<case>-<mac|iphone>.png`.
+    @Test(arguments: QuestionCardCase.allCases, [460.0, 358.0])
+    func drawsAQuestionCard(_ shown: QuestionCardCase, width: Double) throws {
+        let host = try hosted(questionCard(shown), width: width, height: shown.height(width))
+        let png = try snapshot(host)
+        let name = "question-\(shown)-\(width < 400 ? "iphone" : "mac").png"
+        Attachment.record(png, named: name)
+        if let dir = ProcessInfo.processInfo.environment["HERDER_SCREENSHOT_DIR"] {
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+        }
+    }
+
+    /// Short of room, a long question's text gives way to a few lines that scroll, and the
+    /// choices stay in full view: the only thing scrolled is the question's text.
+    @Test(arguments: [460.0, 358.0])
+    func keepsEveryChoiceInViewWhenShortOfRoom(width: Double) throws {
+        let host = try hosted(questionCard(.squeezed), width: width, height: QuestionCardCase.squeezed.height(width))
+        let clipped = Self.clippedScrolls(in: host)
+        #expect(!clipped.isEmpty, "nothing scrolls: the question was not long enough to test")
+        for scroll in clipped {
+            let text = try #require(Self.subviews(of: scroll).first { $0 is NSTextView }, "a scroll holds no question text")
+            let document = try #require(scroll.documentView)
+            #expect(document.frame.height <= text.frame.height + 1, "the choices scroll with the question's text")
+        }
+        #expect(try Self.questionLinesShown(in: host) >= 3, "the question shows fewer than three lines")
+    }
+
+    /// With even less room, the choices scroll too, in a scroll of their own that shows at least
+    /// two of them, and the question's text still shows three lines.
+    @Test(arguments: [460.0, 358.0])
+    func keepsTheQuestionAndChoicesInViewWhenCramped(width: Double) throws {
+        let host = try hosted(questionCard(.cramped), width: width, height: QuestionCardCase.cramped.height(width))
+        let choices = try #require(Self.clippedScrolls(in: host).first { scroll in
+            !Self.subviews(of: scroll).contains { $0 is NSTextView }
+        }, "the choices have no scroll of their own")
+        #expect(choices.contentView.bounds.height >= 2 * 36 + 6, "fewer than two choices show")
+        #expect(try Self.questionLinesShown(in: host) >= 3, "the question shows fewer than three lines")
+    }
+
+    private func questionCard(_ shown: QuestionCardCase) throws -> some View {
+        try RequestCard(request: shown.request, fleet: fleet(), showsSession: false, answersInComposer: true)
+    }
+
+    /// How many lines of the question's text show: the first text view's height, cut to the
+    /// scroll it is in, over its line height.
+    private static func questionLinesShown(in host: NSView) throws -> Int {
+        let text = try #require(subviews(of: host).first { $0 is NSTextView } as? NSTextView, "no question text")
+        var shown = host.convert(text.bounds, from: text)
+        var ancestor = text.superview
+        while let view = ancestor, view !== host {
+            if view is NSClipView { shown = shown.intersection(host.convert(view.bounds, from: view)) }
+            ancestor = view.superview
+        }
+        shown = shown.intersection(host.bounds)
+        let font = try #require(text.font ?? text.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        let line = NSLayoutManager().defaultLineHeight(for: font)
+        return shown.isNull ? 0 : Int(shown.height / line)
+    }
+
+    /// The scroll views in `host` whose content is taller than they show.
+    private static func clippedScrolls(in host: NSView) -> [NSScrollView] {
+        subviews(of: host).compactMap { $0 as? NSScrollView }.filter { scroll in
+            (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 1
+        }
+    }
+
     /// The Mac's sheet for a `request_secret`, as the card's expand button opens it: with a long
     /// hint and the warning that it replaces a value, with a short hint, and with a multi-line
     /// value pasted; with `HERDER_SCREENSHOT_DIR` set, each is written there as
@@ -303,6 +373,61 @@ enum RequestCardScreenshotCase: String, CaseIterable, CustomStringConvertible {
             kind: .approval(summary: "Supply the secret \(secret.name) in \(secret.set)"),
             since: .now, age: "1m ago")
         request.secretRequest = secret
+        return request
+    }
+}
+
+/// The questions the screenshot tests draw: a long one with four choices that say what they
+/// mean, a short one, a multi-select one with Submit; the long one squeezed to the room a pinned
+/// card has over a long transcript, and the multi-select one cramped to the room it has with the
+/// keyboard up.
+enum QuestionCardCase: String, CaseIterable, CustomStringConvertible {
+    case long, short, multiSelect = "multi-select", squeezed, cramped
+    var description: String { rawValue }
+
+    /// The height the card gets `width` points wide; `nil` for as tall as it wants.
+    func height(_ width: Double) -> CGFloat? {
+        switch self {
+        case .squeezed: width < 400 ? 470 : 420
+        case .cramped: 310
+        case .long, .short, .multiSelect: nil
+        }
+    }
+
+    var request: PendingRequest {
+        let session = SessionSummary(
+            key: SessionKey(hostId: "h1", sessionId: "s1"), title: "Apple Watch voice session mock design",
+            project: "herder", branch: "", machine: "devbox", state: .needsYou, activity: "", age: "now")
+        let long = """
+            The Watch app can talk to the daemon through the iPhone app (WatchConnectivity), with no \
+            server or protocol changes. Notifications and the widget need an Apple push relay on the \
+            hub, which is its own piece of work, and a complication needs the timeline the widget \
+            already builds. Recording on the Watch and sending the audio to the phone works offline, \
+            but transcribing it there needs the phone in reach.
+
+            Which should the first version ship?
+            """
+        let choices = """
+
+            - **Phone relay only (Recommended)**: Ship the voice session through the phone; no hub work
+            - **Phone relay and push**: Also build the push relay, so the Watch wakes on a question
+            - **Standalone Watch app**: The Watch talks to the hub over Wi-Fi or cellular itself
+            - **Mock only**: A clickable mock in the Mac app, to decide before building anything
+            """
+        let labels = ["Phone relay only (Recommended)", "Phone relay and push", "Standalone Watch app", "Mock only"]
+        let kind: PendingRequest.Kind = switch self {
+        case .long, .squeezed:
+            .question(text: long + choices, choices: labels, multiSelect: false)
+        case .short:
+            .question(text: "Which heading level should the API page use?",
+                      choices: ["h2 under Reference", "h1, its own page"], multiSelect: false)
+        case .multiSelect, .cramped:
+            .question(text: long.replacingOccurrences(of: "Which should the first version ship?",
+                                                      with: "Which should the first version include?") + choices,
+                      choices: labels, multiSelect: true)
+        }
+        var request = PendingRequest(requestId: "q-\(rawValue)", session: session, kind: kind, since: .now, age: "26m")
+        request.step = PendingRequest.Step(number: 1, of: 2)
         return request
     }
 }

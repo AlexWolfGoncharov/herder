@@ -692,7 +692,7 @@ impl SessionView {
     fn question_card(&self, question: &PendingQuestion) -> gtk::Box {
         let more = self.state.borrow().session.questions.len() - 1;
         let card = self.card("? question", "", question.since, more);
-        card.append(&transcript::assistant(&question.text, false));
+        card.append(&question_text(&question.text));
         why(
             &card,
             question.routed_to,
@@ -1707,6 +1707,12 @@ impl SessionView {
         transcript::texts(self.request.upcast_ref())
     }
 
+    /// The pinned request card's box.
+    #[cfg(test)]
+    pub fn request_box(&self) -> gtk::Widget {
+        self.request.clone().upcast()
+    }
+
     /// Clicks the request card's button labelled `label`.
     #[cfg(test)]
     pub fn click(&self, label: &str) {
@@ -2132,4 +2138,27 @@ pub fn state_mark(
         SessionStatus::Moved => ("→", "moved", "state-waiting"),
         SessionStatus::Unknown => ("·", "unknown", "state-idle"),
     }
+}
+
+/// The most of a pinned question's text the card shows before it scrolls, so the choices and
+/// the answer field under it stay in view however long the question is.
+pub const QUESTION_HEIGHT: i32 = 220;
+
+/// A pinned question's text: whole when short, else scrolling in at most [`QUESTION_HEIGHT`],
+/// at least about three lines, and scrolled to its end, where the question itself usually is;
+/// the transcript above has it whole too.
+fn question_text(text: &str) -> gtk::ScrolledWindow {
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&transcript::assistant(text, false))
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .min_content_height(66)
+        .max_content_height(QUESTION_HEIGHT)
+        .css_classes(["question-text"])
+        .build();
+    let adjustment = scroll.vadjustment();
+    adjustment.connect_changed(|adjustment| {
+        adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    });
+    scroll
 }
