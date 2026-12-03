@@ -752,3 +752,163 @@ fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
     settle(Duration::from_millis(50));
     assert!(has(&window.hub_texts(), "127.0.0.1:7447"));
 }
+
+/// `studio`, which runs the trash-can bot, and `laptop`, whose session came from a bot but
+/// which is offline.
+fn bot_fleet() -> Vec<herder_client_core::Machine> {
+    use crate::lists::tests::{head, machine, project};
+    let mut studio = machine("studio", "studio", Vec::new());
+    studio.projects = vec![project("github.com/acme/api", "api")];
+    let from_bot = herder_protocol::SessionHead {
+        origin: Some(
+            serde_json::from_value(serde_json::json!({
+                "bot_id": "ops", "kind": "telegram", "by": "Sam", "place": { "type": "direct" },
+            }))
+            .expect("an origin"),
+        ),
+        ..head("s-ops", None)
+    };
+    let mut laptop = machine("laptop", "laptop", vec![from_bot]);
+    laptop.connection = herder_client_core::ConnectionState::Disconnected {
+        error: "asleep".to_owned(),
+    };
+    vec![studio, laptop]
+}
+
+fn trash_can() -> herder_protocol::Bot {
+    serde_json::from_value(serde_json::json!({
+        "bot_id": "trash-can", "kind": "slack", "name": "trash-can",
+        "token": "bot-trash-can/BOT_TOKEN", "app_token": "bot-trash-can/APP_TOKEN",
+        "allow": [
+            { "external_user_id": "U04SAM0001", "display_name": "Sam", "dm": true,
+              "channels": true, "approve": true, "notify": false, "owner": true },
+            { "external_user_id": "U04ALEX002", "display_name": "Alex", "dm": true,
+              "channels": true },
+        ],
+        "defaults": { "project_id": "github.com/acme/api" },
+    }))
+    .expect("a bot")
+}
+
+#[gtk::test]
+fn integrations_lists_the_machines_bots_then_the_catalog() {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |host_id: HostId, command: CommandBody| {
+        log.borrow_mut().push((host_id, command.clone()));
+        Box::pin(async move {
+            Ok(match command {
+                CommandBody::ListBots => CommandResult::Bots {
+                    bots: vec![trash_can()],
+                },
+                CommandBody::GetBotStatus => CommandResult::BotStatus {
+                    bots: vec![
+                        serde_json::from_value(serde_json::json!({
+                            "bot_id": "trash-can", "state": "connected",
+                        }))
+                        .expect("a status"),
+                    ],
+                },
+                _ => CommandResult::Applied,
+            })
+        })
+    }));
+    window.show_machines(&bot_fleet());
+    window.pick_for_test(crate::lists::Section::Integrations);
+    window.root().present();
+    until("the bots", || {
+        has(&window.integrations_texts(), "Connected")
+    });
+    let texts = window.integrations_texts();
+    for wanted in [
+        "Installed",
+        "trash-can",
+        "Slack · studio · 2 people",
+        "ops",
+        "laptop is offline.",
+        "Available",
+        "Talk to sessions from Slack: DMs, channels and threads, approvals with a tap.",
+        "GitHub",
+        "PagerDuty",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == wanted),
+            "{wanted} in {texts:?}"
+        );
+    }
+    // Slack and Telegram install; the nine others are coming soon, with no action.
+    let rows = window.integrations_rows();
+    let mut installs = 0;
+    for row in &rows {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(row.upcast_ref(), &mut buttons);
+        let labels: Vec<String> = buttons
+            .iter()
+            .filter_map(|b| b.label().map(|l| l.to_string()))
+            .collect();
+        installs += labels.iter().filter(|l| *l == "Install").count();
+    }
+    assert_eq!(installs, 2);
+    assert_eq!(
+        texts.iter().filter(|text| *text == "Coming soon").count(),
+        9
+    );
+    let soon = rows
+        .iter()
+        .find(|row| row.title() == "GitHub")
+        .expect("GitHub's row");
+    assert!(!soon.is_activatable());
+    // The bot this device can't manage does not open.
+    let ops = rows
+        .iter()
+        .find(|row| row.title() == "ops")
+        .expect("the ops bot's row");
+    assert!(!ops.is_activatable());
+
+    // Tapping the bot opens its settings; a role picked applies to the machine.
+    rows.iter()
+        .find(|row| row.title() == "trash-can")
+        .expect("the bot's row")
+        .emit_activate();
+    settle(Duration::from_millis(50));
+    let texts = window.integrations_texts();
+    for wanted in [
+        "People",
+        "Sam",
+        "Alex",
+        "New threads",
+        "Project",
+        "api",
+        "Remove this bot",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == wanted),
+            "{wanted} in {texts:?}"
+        );
+    }
+    let mut picks: Vec<gtk::DropDown> = Vec::new();
+    for row in window.integrations_rows() {
+        crate::window::find_all_for_test(row.upcast_ref(), &mut picks);
+    }
+    // Alex is a driver; make them an approver.
+    let alex = picks
+        .iter()
+        .find(|pick| pick.tooltip_text().as_deref() == Some("Role of Alex"))
+        .expect("Alex's role");
+    assert_eq!(alex.selected(), 0);
+    sent.borrow_mut().clear();
+    alex.set_selected(2);
+    settle(Duration::from_millis(50));
+    let put = sent
+        .borrow()
+        .iter()
+        .find_map(|(host, command)| match command {
+            CommandBody::PutBot { bot } if host == &HostId::new("studio") => Some(bot.clone()),
+            _ => None,
+        })
+        .expect("the bot put");
+    let alex = &put.allow[1];
+    assert!(alex.dm && alex.channels && alex.approve && !alex.owner);
+}

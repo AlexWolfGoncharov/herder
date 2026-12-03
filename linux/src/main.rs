@@ -8,6 +8,7 @@
 //! - `session`: one session's transcript and state, folded from its subscription.
 //! - `window`: the main window, as the Mac app's: the sidebar, the lists and the session.
 //! - `hub`: Hub: the hubs, their machines and their remote access.
+//! - `integrations`: Integrations: the machines' bots, their pages, and the catalog.
 //! - `machines`: a machine's page, and adding a machine.
 //! - `new_session`: the New Session dialog.
 //! - `prs`: pull requests, in the session view and in the window's list of all of them.
@@ -27,6 +28,8 @@ mod e2e;
 mod hub;
 #[cfg(target_os = "linux")]
 mod images;
+#[cfg(target_os = "linux")]
+mod integrations;
 #[cfg(target_os = "linux")]
 mod lists;
 #[cfg(target_os = "linux")]

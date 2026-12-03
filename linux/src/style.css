@@ -894,3 +894,23 @@ row.under-hub {
 statuspage.compact > scrolledwindow > viewport > box {
   margin: 24px;
 }
+
+/* An integration's tile: its logo in white on its brand's colour, in light and dark alike,
+   with an edge so the darkest brands still read on the dark canvas. */
+.logo-tile {
+  border-radius: 9px;
+  background-color: @herder_raised;
+  box-shadow: inset 0 0 0 1px alpha(white, 0.12);
+  color: white;
+}
+.logo-tile.logo-slack { background-color: #4A154B; }
+.logo-tile.logo-telegram { background-color: #26A5E4; }
+.logo-tile.logo-github { background-color: #181717; }
+.logo-tile.logo-linear { background-color: #5E6AD2; }
+.logo-tile.logo-jira { background-color: #0052CC; }
+.logo-tile.logo-sentry { background-color: #362D59; }
+.logo-tile.logo-discord { background-color: #5865F2; }
+.logo-tile.logo-playwright { background-color: #2EAD33; }
+.logo-tile.logo-figma { background-color: #F24E1E; }
+.logo-tile.logo-postgresql { background-color: #4169E1; }
+.logo-tile.logo-pagerduty { background-color: #06AC38; }

@@ -567,3 +567,47 @@ fn hub_screenshots() {
     settle(Duration::from_millis(800));
     capture(&window.root(), &dir.join("machine.png"));
 }
+
+/// Integrations over the demo fleet, a bot's page, and Add Bot:
+/// `cargo test -p herder-gtk integrations_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-integrations/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn integrations_screenshots() {
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("linux-integrations");
+    let window = demo_window(&client);
+    window.pick_for_test(crate::lists::Section::Integrations);
+    settle(Duration::from_millis(1200));
+    capture(&window.root(), &dir.join("integrations.png"));
+    let devbox = client
+        .machines()
+        .into_iter()
+        .find(|machine| machine.name == "devbox")
+        .expect("the demo's devbox");
+    window.open_bot(&devbox.host_id, &herder_protocol::BotId::new("trash-can"));
+    settle(Duration::from_millis(800));
+    capture(&window.root(), &dir.join("bot.png"));
+    window.pick_for_test(crate::lists::Section::Hub);
+    window.pick_for_test(crate::lists::Section::Integrations);
+    window.integrations_pop_for_test();
+    settle(Duration::from_millis(400));
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    for row in window.integrations_rows() {
+        crate::window::find_all_for_test(row.upcast_ref(), &mut buttons);
+    }
+    buttons
+        .iter()
+        .find(|button| button.label().as_deref() == Some("Install"))
+        .expect("Slack's Install")
+        .emit_clicked();
+    settle(Duration::from_millis(800));
+    let texts = window.window_texts();
+    assert!(
+        texts.iter().any(|text| text == "Add a Slack Bot"),
+        "{texts:?}"
+    );
+    capture(&window.dialog(), &dir.join("add-bot.png"));
+}
