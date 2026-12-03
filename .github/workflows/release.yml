@@ -296,9 +296,11 @@ jobs:
       from-artifacts: true
     secrets:
       PACKAGES_GPG_PRIVATE_KEY: ${{ secrets.PACKAGES_GPG_PRIVATE_KEY }}
-    # Its upload job, for a dispatched run only, adds the repos to an existing release.
+    # Its upload job, for a dispatched run only, adds the repos to an existing release and
+    # dispatches pages. A called workflow's jobs get no more than this.
     permissions:
       contents: write
+      actions: write
 
   # Serves the checked repos at herder.sh/pkgs as soon as they install, before the Mac app is
   # built. A prerelease never reaches the repos.
