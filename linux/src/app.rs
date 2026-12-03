@@ -296,6 +296,59 @@ impl MachineOps for Fleet {
             );
         });
     }
+
+    fn set_addresses(&self, host_id: HostId, addresses: Vec<String>) -> Result<(), String> {
+        self.0
+            .set_addresses(host_id, addresses)
+            .map_err(|err| err.to_string())
+    }
+
+    fn connect_through(
+        &self,
+        host_id: HostId,
+        address: String,
+        done: Box<dyn FnOnce(Result<(), String>)>,
+    ) {
+        let client = self.0.clone();
+        let addresses = client
+            .machines()
+            .into_iter()
+            .find(|m| m.host_id == host_id)
+            .map(|m| m.addresses)
+            .unwrap_or_default();
+        let first: Vec<String> = std::iter::once(address.clone())
+            .chain(addresses.into_iter().filter(|a| a != &address))
+            .collect();
+        if let Err(err) = client.set_addresses(host_id.clone(), first) {
+            done(Err(err.to_string()));
+            return;
+        }
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        // It waits on the network: on the runtime.
+        tokio::spawn(async move {
+            let result = client
+                .reconnect(host_id)
+                .await
+                .map_err(|err| err.to_string())
+                .and_then(|used| {
+                    if used == address {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "{address} did not answer; connected through {used}."
+                        ))
+                    }
+                });
+            let _ = done_tx.send(result);
+        });
+        glib::spawn_future_local(async move {
+            done(
+                done_rx
+                    .await
+                    .unwrap_or_else(|_| Err("it stopped".to_owned())),
+            );
+        });
+    }
 }
 
 #[cfg(test)]

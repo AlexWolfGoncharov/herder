@@ -706,3 +706,109 @@ fn question_screenshots() {
         capture(&window.root(), &dir.join(format!("question-{name}.png")));
     }
 }
+
+/// A machine's page over the demo fleet, its sections answered as a machine linked to the
+/// demo's hub answers them: `cargo test -p herder-gtk machine_page_screenshots -- --ignored`
+/// writes it to `docs/screenshots/linux-machine-page/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn machine_page_screenshots() {
+    use herder_protocol::{CommandBody, CommandResult};
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("linux-machine-page");
+    let window = demo_window(&client);
+    let machines = client.machines();
+    let hub = machines
+        .iter()
+        .find(|machine| crate::hub::is_hub(machine))
+        .expect("the demo's hub")
+        .clone();
+    let devbox_id = machines
+        .iter()
+        .find(|machine| machine.name == "devbox")
+        .expect("the demo's devbox")
+        .host_id
+        .clone();
+    let demo = client.clone();
+    window.set_sender(std::rc::Rc::new(move |host_id, command| {
+        let client = demo.clone();
+        let hub = hub.clone();
+        let devbox_id = devbox_id.clone();
+        Box::pin(async move {
+            let answer = match &command {
+                CommandBody::GetSettings => {
+                    let github = serde_json::from_value(json!({
+                        "name": "github", "enabled": true,
+                        "transport": { "type": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] },
+                    }))
+                    .expect("a server");
+                    let linear = serde_json::from_value(json!({
+                        "name": "linear", "enabled": false,
+                        "transport": { "type": "http", "url": "https://mcp.linear.app/mcp" },
+                    }))
+                    .expect("a server");
+                    CommandResult::Settings {
+                        settings: Box::new(crate::view_tests::settings(
+                            vec![github, linear],
+                            vec!["home.example.net:7447".to_owned()],
+                        )),
+                        restart_required: false,
+                        data_dir: "/var/lib/herder".to_owned(),
+                        is_hub: false,
+                    }
+                }
+                CommandBody::GetHubLink => CommandResult::HubLink {
+                    is_hub: false,
+                    hub: Some(herder_protocol::LinkedHub {
+                        address: hub.addresses.first().cloned().unwrap_or_default(),
+                        fingerprint: hub.fingerprint.clone(),
+                        backup: true,
+                        secrets: true,
+                        cliproxyapi: None,
+                    }),
+                    volume: None,
+                    local_hub: false,
+                },
+                CommandBody::ListSecrets => CommandResult::Secrets {
+                    sets: vec![herder_protocol::SecretSet {
+                        name: "prod".to_owned(),
+                        hosts: vec![devbox_id.clone()],
+                        host_use: Vec::new(),
+                    }],
+                    secrets: Vec::new(),
+                },
+                _ => {
+                    return client
+                        .send(host_id, command)
+                        .await
+                        .map_err(|err| err.to_string());
+                }
+            };
+            Ok(answer)
+        })
+    }));
+    window.pick_for_test(crate::lists::Section::Hub);
+    settle(Duration::from_millis(800));
+    let devbox = machines
+        .iter()
+        .find(|machine| machine.name == "devbox")
+        .expect("the demo's devbox");
+    window.open_machine(&devbox.host_id);
+    settle(Duration::from_millis(1500));
+    capture(&window.root(), &dir.join("machine.png"));
+    for row in window.hub_rows() {
+        if let Ok(addresses) = row.downcast::<adw::ExpanderRow>() {
+            addresses.set_expanded(true);
+        }
+    }
+    settle(Duration::from_millis(400));
+    // The rest of the page, a window's height at a time.
+    let mut part = 2;
+    while window.hub_scroll_to(f64::from(part - 1) * 700.0) {
+        settle(Duration::from_millis(600));
+        capture(&window.root(), &dir.join(format!("machine-{part}.png")));
+        part += 1;
+    }
+}

@@ -15,6 +15,7 @@ use herder_protocol::{
 };
 
 use crate::lists;
+use crate::machine_page::Sections;
 use crate::machines::{MachineOps, Machines, RemoveAccount};
 use crate::session_view::Sender;
 
@@ -132,7 +133,7 @@ fn reach(machine: &Machine, heard: bool, machines: &[Machine]) -> String {
 }
 
 /// What carries a connection to `address`: "Local network", "Tailscale", "Through hub".
-fn route_name(address: &str, machines: &[Machine]) -> String {
+pub fn route_name(address: &str, machines: &[Machine]) -> String {
     match route_kind(address.to_owned()) {
         RouteKind::HomeNetwork => "Local network".to_owned(),
         RouteKind::OwnVpn { .. } => "Your VPN".to_owned(),
@@ -222,6 +223,7 @@ pub struct HubPage {
     status: gtk::Label,
     page: adw::PreferencesPage,
     machines: Machines,
+    sections: Sections,
     state: Rc<RefCell<HubState>>,
 }
 
@@ -238,7 +240,8 @@ struct HubState {
     add: Option<Rc<dyn Fn()>>,
     /// Each connected hub's remote access, as last asked.
     remote: HashMap<HostId, Remote>,
-    /// The machine whose page is open, and the box its card goes in.
+    /// The machine whose page is open, and the box its card goes in; its sections are
+    /// under it.
     open: Option<(HostId, gtk::Box)>,
 }
 
@@ -281,8 +284,12 @@ impl HubPage {
             status,
             page,
             machines: Machines::default(),
+            sections: Sections::default(),
             state: Rc::default(),
         };
+        let opener = this.clone();
+        this.sections
+            .set_open_hub(Rc::new(move |hub: &HostId| opener.open(hub)));
         let adder = this.clone();
         add.connect_clicked(move |_| {
             let add = adder.state.borrow().add.clone();
@@ -295,6 +302,7 @@ impl HubPage {
         let closed = this.clone();
         this.nav.connect_popped(move |_, _| {
             closed.state.borrow_mut().open = None;
+            closed.sections.close();
         });
         this
     }
@@ -304,10 +312,12 @@ impl HubPage {
     }
 
     pub fn set_ops(&self, ops: Rc<dyn MachineOps>) {
+        self.sections.set_ops(Rc::clone(&ops));
         self.machines.set_ops(ops);
     }
 
     pub fn set_sender(&self, sender: Sender) {
+        self.sections.set_sender(Rc::clone(&sender));
         self.state.borrow_mut().sender = Some(sender);
         // Ask again through the new sender.
         self.state.borrow_mut().remote.clear();
@@ -316,6 +326,7 @@ impl HubPage {
 
     /// What the header's Add a Machine does.
     pub fn set_add(&self, add: Rc<dyn Fn()>) {
+        self.sections.set_add_hub(Rc::clone(&add));
         self.state.borrow_mut().add = Some(add);
     }
 
@@ -338,6 +349,7 @@ impl HubPage {
             return;
         }
         self.state.borrow_mut().all = machines.to_vec();
+        self.sections.show(machines);
         // Hubs keep sessions rather than run them: the count is of the machines.
         let hosts: Vec<Machine> = machines.iter().filter(|m| !is_hub(m)).cloned().collect();
         self.status.set_label(&lists::fleet_status(&hosts));
@@ -699,8 +711,12 @@ impl HubPage {
             return;
         };
         let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        holder.add_css_class("machine-page");
         self.fill(&holder, &machine);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.add_css_class("machine-page");
+        content.append(&holder);
+        self.pop_to_root();
+        content.append(&self.sections.open(host_id));
         let view = adw::ToolbarView::new();
         view.add_top_bar(&adw::HeaderBar::new());
         view.set_content(Some(
@@ -709,12 +725,11 @@ impl HubPage {
                 .child(
                     &adw::Clamp::builder()
                         .maximum_size(920)
-                        .child(&holder)
+                        .child(&content)
                         .build(),
                 )
                 .build(),
         ));
-        self.pop_to_root();
         self.nav.push(
             &adw::NavigationPage::builder()
                 .title(&machine.name)

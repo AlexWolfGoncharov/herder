@@ -274,49 +274,49 @@ linux = "linux/src/machines.rs:card"
 id = "connection-card"
 name = "Connection card"
 apple = "ConnectionCard"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:card"
 
 [[screen]]
 id = "link-quality"
 name = "Round trips"
 apple = "LinkQualityView"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:link_quality"
 
 [[screen]]
 id = "machine-secrets"
 name = "Machine page: Secrets"
 apple = "SecretsSection"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:secrets"
 
 [[screen]]
 id = "mcp-servers"
 name = "MCP servers and their sheets"
 apple = "McpServersSection"
-linux = { todo = "P26.47" }
+linux = "linux/src/mcp.rs:section"
 
 [[screen]]
 id = "backup"
 name = "Machine page: Backup"
 apple = "BackupSection"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:backup"
 
 [[screen]]
 id = "turn-limit"
 name = "Machine page: Turns at once"
 apple = "TurnLimitRow"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:capacity"
 
 [[screen]]
 id = "public-addresses"
 name = "Machine page: Public addresses"
 apple = "PublicAddressesSection"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:public"
 
 [[screen]]
 id = "herder-update"
 name = "herder versions and Update"
 apple = "HerderVersionsSection"
-linux = { todo = "P26.47" }
+linux = "linux/src/machine_page.rs:update_button"
 
 [[screen]]
 id = "remote-access"

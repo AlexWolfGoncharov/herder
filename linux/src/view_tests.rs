@@ -571,6 +571,8 @@ fn an_owner_removes_an_account_after_confirming_and_sees_a_refusal() {
     window.root().present();
     window.open_machine(&HostId::new("h1"));
     settle(Duration::from_millis(50));
+    // What the page's sections asked the machine for.
+    sent.borrow_mut().clear();
     let texts = window.hub_texts();
     for wanted in ["Accounts", "Claude (work)", "codex", "Claude (hub)", "hub"] {
         assert!(
@@ -681,6 +683,10 @@ impl crate::machines::MachineOps for FakeOps {
         self.0.borrow_mut().push((host_id, enabled));
         done(Ok(()));
     }
+    fn set_addresses(&self, _: HostId, _: Vec<String>) -> Result<(), String> {
+        Ok(())
+    }
+    fn connect_through(&self, _: HostId, _: String, _: Box<dyn FnOnce(Result<(), String>)>) {}
 }
 
 #[gtk::test]
@@ -946,4 +952,202 @@ fn integrations_lists_the_machines_bots_then_the_catalog() {
         .expect("the bot put");
     let alex = &put.allow[1];
     assert!(alex.dm && alex.channels && alex.approve && !alex.owner);
+}
+
+/// A machine's settings as a daemon sends them: `mcp_servers` and `public_addresses` as given.
+pub fn settings(
+    mcp_servers: Vec<herder_protocol::McpServerSettings>,
+    public_addresses: Vec<String>,
+) -> herder_protocol::DaemonSettings {
+    serde_json::from_value(serde_json::json!({
+        "listen": ["0.0.0.0:7447"],
+        "public_addresses": public_addresses,
+        "log": { "level": "info", "format": "pretty" },
+        "binaries": [],
+        "failover": { "pin": false },
+        "titles": { "enabled": true },
+        "resources": {
+            "memory_max_percent": 50, "memory_high_percent": 75, "cpu_weight": 100,
+            "child_cpu_weight": 100, "nice": 0, "min_memory_available_mib": 1024,
+            "max_memory_pressure": 30, "max_load_percent": 150,
+        },
+        "projects": { "dir": "~/Projects", "exclude": [], "setup_timeout_secs": 900 },
+        "backup": { "attachments": true, "attachments_cap": 1073741824, "archive_retention_days": 30 },
+        "mcp_servers": mcp_servers,
+    }))
+    .expect("daemon settings")
+}
+
+/// `devbox`, an owned machine linked to `home-hub`, as a machine page shows it: its
+/// resources, version and round trips.
+fn page_fleet() -> Vec<herder_client_core::Machine> {
+    let mut fleet = two_hubs();
+    let devbox = fleet
+        .iter_mut()
+        .find(|m| m.name == "devbox")
+        .expect("devbox");
+    devbox.address = Some("devbox.tail1234.ts.net:7447".to_owned());
+    devbox.addresses = vec![
+        "devbox.tail1234.ts.net:7447".to_owned(),
+        "192.168.1.20:7447".to_owned(),
+    ];
+    devbox.herder_version = Some("0.27.4".to_owned());
+    devbox.quality.last_rtt_ms = Some(38);
+    devbox.quality.average_rtt_ms = Some(41);
+    devbox.quality.min_rtt_ms = Some(30);
+    devbox.quality.max_rtt_ms = Some(52);
+    devbox.resources = Some(
+        serde_json::from_value(serde_json::json!({
+            "cpu_cores": 8, "cpu_percent": 12.0, "load_1m": 0.8,
+            "memory_total_bytes": 17179869184_u64, "memory_available_bytes": 8589934592_u64,
+            "running_turns": 2, "max_turns": 4, "waiting_turns": 1,
+        }))
+        .expect("resources"),
+    );
+    fleet
+}
+
+/// What a machine page asks: devbox's settings, its link to home-hub, and home-hub's sets.
+fn page_answers(command: &CommandBody) -> Result<CommandResult, String> {
+    let github: herder_protocol::McpServerSettings = serde_json::from_value(serde_json::json!({
+        "name": "github", "enabled": true,
+        "transport": { "type": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] },
+    }))
+    .expect("a server");
+    Ok(match command {
+        CommandBody::GetSettings | CommandBody::SetSettings { .. } => CommandResult::Settings {
+            settings: Box::new(match command {
+                CommandBody::SetSettings { settings } => (**settings).clone(),
+                _ => settings(vec![github], vec!["home.example.net:7447".to_owned()]),
+            }),
+            restart_required: false,
+            data_dir: "/var/lib/herder".to_owned(),
+            is_hub: false,
+        },
+        CommandBody::GetHubLink => CommandResult::HubLink {
+            is_hub: false,
+            hub: Some(herder_protocol::LinkedHub {
+                address: "127.0.0.1:7447".to_owned(),
+                fingerprint: "ab".repeat(32),
+                backup: true,
+                secrets: true,
+                cliproxyapi: None,
+            }),
+            volume: None,
+            local_hub: false,
+        },
+        CommandBody::ListSecrets => CommandResult::Secrets {
+            sets: vec![
+                herder_protocol::SecretSet {
+                    name: "prod".to_owned(),
+                    hosts: vec![HostId::new("devbox")],
+                    host_use: Vec::new(),
+                },
+                herder_protocol::SecretSet {
+                    name: "ci".to_owned(),
+                    hosts: Vec::new(),
+                    host_use: Vec::new(),
+                },
+            ],
+            secrets: Vec::new(),
+        },
+        _ => CommandResult::Applied,
+    })
+}
+
+#[gtk::test]
+fn a_machine_page_shows_its_sections_and_sends_their_changes() {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent: Rc<RefCell<Vec<(HostId, CommandBody)>>> = Rc::default();
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |host_id: HostId, command| {
+        log.borrow_mut().push((host_id, command.clone()));
+        Box::pin(async move { page_answers(&command) })
+    }));
+    window.set_ops(Rc::new(FakeOps(Rc::default())));
+    let fleet = page_fleet();
+    window.show_machines(&fleet);
+    window.pick_for_test(crate::lists::Section::Hub);
+    window.root().present();
+    window.open_machine(&HostId::new("devbox"));
+    until("the machine's answers", || {
+        has(&window.hub_texts(), "1 set granted to this machine")
+    });
+    let texts = window.hub_texts();
+    for wanted in [
+        "MCP servers",
+        "github",
+        "npx -y @modelcontextprotocol/server-github",
+        "Capacity",
+        "Turns at once",
+        "16 GB, 8 cores · about 6 fit",
+        "1 waiting",
+        "Backup",
+        "Back up sessions",
+        "Secrets",
+        "Secrets from home-hub",
+        "Fetch secrets",
+        "Public addresses",
+        "home.example.net:7447",
+        "Connection",
+        "Route",
+        "Tailscale · WebSocket",
+        "38 ms · 41 ms on average",
+        "Name on this device",
+        "Addresses",
+        "Connected through devbox.tail1234.ts.net:7447",
+        "Fast: 41 ms on average",
+        "herder",
+        "0.27.4",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    // Backs up to the hub this device pairs with, by its fingerprint.
+    assert!(
+        texts.iter().any(|t| t.starts_with("Backs up to ")),
+        "{texts:?}"
+    );
+
+    // The server's switch turns it off on the machine, from what the machine has then.
+    sent.borrow_mut().clear();
+    let mut switches: Vec<gtk::Switch> = Vec::new();
+    for row in window.hub_rows() {
+        crate::window::find_all_for_test(row.upcast_ref(), &mut switches);
+    }
+    let github = switches
+        .iter()
+        .find(|s| s.tooltip_text().as_deref() == Some("github enabled"))
+        .expect("github's switch");
+    github.set_active(false);
+    until("the change", || {
+        sent.borrow()
+            .iter()
+            .any(|(_, c)| matches!(c, CommandBody::SetSettings { .. }))
+    });
+    let saved = sent
+        .borrow()
+        .iter()
+        .find_map(|(host, command)| match command {
+            CommandBody::SetSettings { settings } if host == &HostId::new("devbox") => {
+                Some(settings.mcp_servers.clone())
+            }
+            _ => None,
+        })
+        .expect("the servers saved");
+    assert_eq!(saved.len(), 1);
+    assert!(!saved[0].enabled);
+
+    // The turn limit is sent as it is picked.
+    sent.borrow_mut().clear();
+    let mut spins: Vec<gtk::SpinButton> = Vec::new();
+    for row in window.hub_rows() {
+        crate::window::find_all_for_test(row.upcast_ref(), &mut spins);
+    }
+    spins.first().expect("the turn limit").set_value(6.0);
+    until("the limit", || {
+        sent.borrow()
+            .iter()
+            .any(|(_, c)| matches!(c, CommandBody::SetResourceLimits { max_turns: 6 }))
+    });
 }
