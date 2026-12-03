@@ -17,6 +17,7 @@ use herder_protocol::{
     SessionId, SessionStatus, Timestamp,
 };
 
+use crate::draft::{Draft, DraftPage};
 use crate::hub::HubPage;
 use crate::integrations::{self, IntegrationsPage};
 use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Sort, Task};
@@ -74,6 +75,7 @@ pub struct MainWindow {
     error: adw::StatusPage,
     empty_page: adw::NavigationPage,
     session_view: SessionView,
+    draft: DraftPage,
     hub: HubPage,
     integrations: IntegrationsPage,
     integrations_row: gtk::ListBoxRow,
@@ -329,6 +331,7 @@ impl MainWindow {
 
         // The session, or what shows without one.
         let session_view = SessionView::new();
+        let draft = DraftPage::new();
         let empty_header = adw::HeaderBar::builder().show_title(false).build();
         let empty_status = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
@@ -451,6 +454,7 @@ impl MainWindow {
             error,
             empty_page,
             session_view,
+            draft,
             hub,
             integrations,
             integrations_row,
@@ -549,6 +553,14 @@ impl MainWindow {
             sorter.set_sort(sort);
         });
         this.window.add_action(&sort);
+        let opener = this.clone();
+        this.draft.set_opened(Rc::new(move |key| {
+            opener.state.borrow_mut().opening = Some(key.clone());
+            opener.open(&key);
+        }));
+        let repicker = this.clone();
+        this.draft
+            .set_repick(Rc::new(move || repicker.new_session()));
         let creator = this.clone();
         let action = gtk::gio::SimpleAction::new("new-session", None);
         action.connect_activate(move |_, _| creator.new_session());
@@ -719,6 +731,7 @@ impl MainWindow {
         self.hub.set_sender(Rc::clone(&sender));
         self.integrations.set_sender(Rc::clone(&sender));
         self.skills.set_sender(Rc::clone(&sender));
+        self.draft.set_sender(Rc::clone(&sender));
         self.session_view.set_sender(sender);
     }
 
@@ -996,6 +1009,7 @@ impl MainWindow {
             self.open(&key);
         }
         self.hide_splash_when_ready();
+        self.draft.show_machines(machines);
         self.hub.show(machines);
         // Welcome, as on the Mac, on a device with no machines.
         self.outer.set_visible_child_name(if machines.is_empty() {
@@ -1577,54 +1591,33 @@ impl MainWindow {
         card
     }
 
-    /// Asks for a project or a chat and the first prompt, then starts the session there.
+    /// Asks where a new session runs, then opens its draft there.
     fn new_session(&self) {
-        let machines = self.state.borrow().machines.clone();
+        let (machines, sender) = {
+            let state = self.state.borrow();
+            (state.machines.clone(), state.sender.clone())
+        };
         let window = self.clone();
         crate::new_session::dialog(
             &self.window,
             &machines,
-            Rc::new(move |host_id, command, prompt| window.start(host_id, command, prompt)),
+            sender,
+            Rc::new(move |draft| window.open_draft(draft)),
         );
     }
 
-    /// Creates a session with `create` on `host_id`, prompts it and opens it once listed.
-    fn start(&self, host_id: HostId, create: CommandBody, prompt: String) {
-        let Some(sender) = self.state.borrow().sender.clone() else {
-            return;
-        };
-        let window = self.clone();
-        glib::spawn_future_local(async move {
-            let created = sender(host_id.clone(), create).await;
-            let session_id = match created {
-                Ok(herder_protocol::CommandResult::SessionCreated { session_id }) => session_id,
-                Ok(_) => {
-                    window.toast("The machine did not create a session");
-                    return;
-                }
-                Err(message) => {
-                    window.toast(&message);
-                    return;
-                }
-            };
-            let key = SessionKey {
-                host_id: host_id.clone(),
-                session_id: session_id.clone(),
-            };
-            window.state.borrow_mut().opening = Some(key.clone());
-            window.open(&key);
-            if !prompt.trim().is_empty() {
-                window.send(
-                    host_id,
-                    CommandBody::SendPrompt {
-                        session_id,
-                        text: prompt,
-                        images: Vec::new(),
-                        files: Vec::new(),
-                    },
-                );
-            }
-        });
+    /// Opens a new session's empty chat beside the list.
+    pub fn open_draft(&self, draft: Draft) {
+        let machines = self.state.borrow().machines.clone();
+        self.draft.show(draft, &machines);
+        if self.main.visible_child_name().as_deref() != Some("tasks") {
+            self.state.borrow_mut().section = Section::Board;
+            self.main.set_visible_child_name("tasks");
+            self.mark_sidebar();
+            self.show_lists();
+        }
+        self.split.set_content(Some(self.draft.page()));
+        self.split.set_show_content(true);
     }
 }
 
@@ -2111,6 +2104,16 @@ impl MainWindow {
         find(self.list.upcast_ref(), title)
             .expect("the task's row")
             .emit_activate();
+    }
+
+    /// The new session's page.
+    pub fn draft_page(&self) -> &DraftPage {
+        &self.draft
+    }
+
+    /// Whether the session pane shows a new session's draft.
+    pub fn shows_draft(&self) -> bool {
+        self.split.content().as_ref() == Some(self.draft.page())
     }
 
     /// Shows the list rather than the session, as Back does on a narrow window.

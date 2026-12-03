@@ -68,6 +68,8 @@ const MODES: [PermissionMode; 4] = [
 // screen: session
 #[derive(Clone)]
 pub struct SessionView {
+    /// The skills a `$` being typed picks, over the editor.
+    skills: crate::skill_picker::SkillPicker,
     page: adw::NavigationPage,
     /// Says the session's agents act for someone its machine no longer has.
     acts_for: adw::Banner,
@@ -185,6 +187,8 @@ struct State {
     /// The people of the machine, by id, as it listed them for `acts_for`'s machine,
     /// connection and user; asked again when one of them changes.
     people: Option<(PeopleKey, Option<Vec<String>>)>,
+    /// The skills its agent may use, for `$` mentions.
+    skills: Vec<herder_protocol::SessionSkill>,
 }
 
 impl SessionView {
@@ -305,6 +309,7 @@ impl SessionView {
                 latest: false,
                 acts_for: None,
                 people: None,
+                skills: Vec::new(),
                 pending: Vec::new(),
                 attached: Vec::new(),
                 gallery: Gallery::new(Rc::clone(&fetch)),
@@ -418,7 +423,15 @@ impl SessionView {
             .build();
         page.insert_action_group("session", Some(&actions));
 
+        let offered = Rc::clone(&state);
+        let skills = crate::skill_picker::SkillPicker::new(
+            &composer.text,
+            Rc::new(move || offered.borrow().skills.clone()),
+        );
+        composer.frame.prepend(skills.widget());
+
         let this = Self {
+            skills,
             page,
             acts_for,
             title,
@@ -560,6 +573,7 @@ impl SessionView {
             };
             state.machine_name.clone_from(&machine.name);
             state.paired = crate::secrets::Paired::of(machines);
+            state.skills = crate::skill_picker::of_session(machine, &key.session_id);
             state.accounts.clone_from(&machine.accounts);
             state.recent = recent;
             // Prompts that joined the transcript are no longer pending.
@@ -1916,6 +1930,10 @@ impl SessionView {
                 && !modifiers
                     .intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK)
             {
+                // Enter picks the skill a `$` mention offers first.
+                if view.skills.is_open() {
+                    return view.skills.key(key, modifiers);
+                }
                 view.send_prompt();
                 return glib::Propagation::Stop;
             }
@@ -2412,6 +2430,38 @@ impl SessionView {
         let list = find::<gtk::ListBox>(self.request.upcast_ref()).expect("the choices");
         let row = list.row_at_index(at).expect("the choice");
         list.emit_by_name::<()>("row-activated", &[&row]);
+    }
+
+    /// Types `text` at the end of the prompt, as typing it does.
+    #[cfg(test)]
+    pub fn append_prompt(&self, text: &str) {
+        let buffer = self.composer.text.buffer();
+        buffer.insert(&mut buffer.end_iter(), text);
+    }
+
+    /// The prompt as typed.
+    #[cfg(test)]
+    pub fn prompt(&self) -> String {
+        let buffer = self.composer.text.buffer();
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string()
+    }
+
+    /// The skills a `$` mention offers now, when the list shows.
+    #[cfg(test)]
+    pub fn skills_offered(&self) -> Option<Vec<String>> {
+        self.skills.offered()
+    }
+
+    /// Presses `key` in the prompt, as the skill list takes it.
+    #[cfg(test)]
+    pub fn press_in_prompt(&self, key: gdk::Key) {
+        if self.skills.key(key, gdk::ModifierType::empty()) == glib::Propagation::Proceed
+            && key == gdk::Key::Return
+        {
+            self.send_prompt();
+        }
     }
 
     /// Types an answer in the question card and presses Enter.

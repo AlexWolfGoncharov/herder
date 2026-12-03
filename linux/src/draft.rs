@@ -1,0 +1,893 @@
+//! A new session's empty chat, as the Mac's `DraftSessionView`: what it asks, the prompt with
+//! the model and permission mode preselected, and under it where it runs and the account it
+//! signs in with. The first message creates the session, which opens in its place.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use herder_client_core::{ConnectionState, Machine};
+use herder_protocol::{
+    Account, AccountId, CommandBody, CommandResult, HostId, PermissionMode, ProjectId, Provider,
+};
+
+use crate::integrations::mode_label;
+use crate::lists::SessionKey;
+use crate::session::{mode_description, mode_name};
+use crate::session_view::Sender;
+use crate::skill_picker::SkillPicker;
+use crate::transcript::{hbox, vbox};
+
+/// Where a new session runs: a project on a machine, or a chat on one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub host_id: HostId,
+    /// The project; `None` for a chat.
+    pub project_id: Option<ProjectId>,
+}
+
+/// The permission modes, in the menu's order.
+const MODES: [PermissionMode; 4] = [
+    PermissionMode::ReadOnly,
+    PermissionMode::Ask,
+    PermissionMode::AutoEdit,
+    PermissionMode::FullAccess,
+];
+
+/// A provider's name, as the menus say it.
+pub fn provider_name(provider: &Provider) -> String {
+    match provider.as_str() {
+        "claude" => "Claude".to_owned(),
+        "codex" => "Codex".to_owned(),
+        "gemini" => "Gemini".to_owned(),
+        "cursor" => "Cursor".to_owned(),
+        "grok" => "Grok".to_owned(),
+        "opencode" => "OpenCode".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        }
+    }
+}
+
+/// The model a new session of `provider` starts on, as the Mac's catalog picks it; empty for
+/// the provider's own default.
+pub fn default_model(provider: &Provider) -> &'static str {
+    match provider.as_str() {
+        "claude" => "claude-opus-5-5",
+        "cursor" => "auto",
+        _ => "",
+    }
+}
+
+/// The provider new sessions start on: the project's default account's, else Claude when the
+/// machine has a Claude account, else the first there is.
+pub fn default_provider(machine: &Machine, project_id: Option<&ProjectId>) -> Option<Provider> {
+    let preferred = project_id
+        .and_then(|id| machine.projects.iter().find(|p| p.project_id == *id))
+        .and_then(|p| p.default_account.as_ref());
+    if let Some(account) = machine
+        .accounts
+        .iter()
+        .find(|a| Some(&a.account_id) == preferred)
+    {
+        return Some(account.provider.clone());
+    }
+    if machine
+        .accounts
+        .iter()
+        .any(|a| a.provider.as_str() == "claude")
+    {
+        return machine
+            .accounts
+            .iter()
+            .find(|a| a.provider.as_str() == "claude")
+            .map(|a| a.provider.clone());
+    }
+    machine.accounts.first().map(|a| a.provider.clone())
+}
+
+/// The account a new session runs on, so nobody has to pick one: the project's default
+/// account when it fits the provider, else the provider's account with the most room left, a
+/// fallback-only one only once every other is used up, as the machine itself picks.
+pub fn default_account<'a>(
+    machine: &'a Machine,
+    project_id: Option<&ProjectId>,
+    provider: Option<&Provider>,
+) -> Option<&'a Account> {
+    let preferred = project_id
+        .and_then(|id| machine.projects.iter().find(|p| p.project_id == *id))
+        .and_then(|p| p.default_account.as_ref());
+    let fits = |a: &&Account| provider.is_none_or(|p| a.provider == *p);
+    if let Some(account) = machine
+        .accounts
+        .iter()
+        .filter(fits)
+        .find(|a| Some(&a.account_id) == preferred)
+    {
+        return Some(account);
+    }
+    let busiest = |a: &Account| {
+        a.usage
+            .iter()
+            .map(|w| w.used_percent)
+            .fold(0.0_f64, f64::max)
+    };
+    let candidates: Vec<&Account> = machine.accounts.iter().filter(fits).collect();
+    let rotating: Vec<&Account> = candidates
+        .iter()
+        .copied()
+        .filter(|a| !a.fallback && busiest(a) < 100.0)
+        .collect();
+    let pool = if rotating.is_empty() {
+        candidates
+    } else {
+        rotating
+    };
+    pool.into_iter()
+        .min_by(|a, b| busiest(a).total_cmp(&busiest(b)))
+}
+
+/// What the page holds while a draft is shown.
+#[derive(Default)]
+struct State {
+    draft: Option<Draft>,
+    machines: Vec<Machine>,
+    provider: Option<Provider>,
+    model: String,
+    /// The account picked in the menu; while it is not the provider's on this machine, the
+    /// default account starts the session.
+    account: Option<AccountId>,
+    mode: Option<PermissionMode>,
+    /// The first message while the session is being created.
+    starting: Option<String>,
+    sender: Option<Sender>,
+    /// Opens the session once created.
+    opened: Option<Rc<dyn Fn(SessionKey)>>,
+    /// Picks another project, from the heading.
+    repick: Option<Rc<dyn Fn()>>,
+}
+
+/// The draft's page and the widgets it redraws. Cheap to clone.
+// screen: draft-session
+#[derive(Clone)]
+pub struct DraftPage {
+    page: adw::NavigationPage,
+    heading: gtk::Box,
+    starting: gtk::Box,
+    starting_text: gtk::Label,
+    starting_line: gtk::Label,
+    composer: gtk::Box,
+    text: gtk::TextView,
+    placeholder: gtk::Label,
+    model: gtk::MenuButton,
+    model_entry: gtk::Entry,
+    mode: gtk::MenuButton,
+    machine: gtk::MenuButton,
+    account: gtk::MenuButton,
+    worktree: gtk::Box,
+    branch: gtk::Box,
+    error: gtk::Label,
+    actions: gio::SimpleActionGroup,
+    skills: SkillPicker,
+    state: Rc<RefCell<State>>,
+}
+
+impl DraftPage {
+    pub fn new() -> Self {
+        let state: Rc<RefCell<State>> = Rc::default();
+        let heading = vbox(2);
+        heading.set_halign(gtk::Align::Center);
+        heading.add_css_class("draft-heading");
+
+        let starting_text = gtk::Label::builder()
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["user-message"])
+            .halign(gtk::Align::End)
+            .build();
+        let starting_line = gtk::Label::builder().css_classes(["dim-label"]).build();
+        let starting_row = hbox(8);
+        starting_row.set_halign(gtk::Align::End);
+        starting_row.append(&gtk::Spinner::builder().spinning(true).build());
+        starting_row.append(&starting_line);
+        let starting = vbox(10);
+        starting.append(&starting_text);
+        starting.append(&starting_row);
+        starting.set_visible(false);
+
+        let text = gtk::TextView::builder()
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .accepts_tab(false)
+            .top_margin(6)
+            .bottom_margin(6)
+            .left_margin(8)
+            .right_margin(8)
+            .build();
+        let placeholder = gtk::Label::builder()
+            .xalign(0.0)
+            .yalign(0.0)
+            .can_target(false)
+            .css_classes(["placeholder"])
+            .build();
+        let editor = gtk::Overlay::builder().child(&text).build();
+        editor.add_overlay(&placeholder);
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .min_content_height(72)
+            .max_content_height(220)
+            .child(&editor)
+            .build();
+
+        let model_entry = gtk::Entry::builder()
+            .placeholder_text("Model, in the provider's naming")
+            .build();
+        let model_box = vbox(6);
+        model_box.add_css_class("picker");
+        model_box.append(
+            &gtk::Label::builder()
+                .label("Model · empty for the provider's default")
+                .xalign(0.0)
+                .css_classes(["picker-heading"])
+                .build(),
+        );
+        model_box.append(&model_entry);
+        let model = gtk::MenuButton::builder()
+            .css_classes(["flat", "control"])
+            .popover(&gtk::Popover::builder().child(&model_box).build())
+            .tooltip_text("The model it starts on")
+            .build();
+        let mode = gtk::MenuButton::builder()
+            .css_classes(["flat", "control"])
+            .tooltip_text("What the agent may do without asking")
+            .build();
+        let send = gtk::Button::builder()
+            .icon_name("go-up-symbolic")
+            .tooltip_text("Start (Enter)")
+            .css_classes(["circular", "suggested-action"])
+            .valign(gtk::Align::Center)
+            .build();
+        let controls = hbox(4);
+        controls.append(&mode);
+        controls.append(&model);
+        controls.append(&gtk::Box::builder().hexpand(true).build());
+        controls.append(&send);
+        let composer = vbox(4);
+        composer.add_css_class("composer");
+        let skills_of = Rc::clone(&state);
+        let skills = SkillPicker::new(
+            &text,
+            Rc::new(move || {
+                let state = skills_of.borrow();
+                let Some(draft) = &state.draft else {
+                    return Vec::new();
+                };
+                let Some(machine) = state.machines.iter().find(|m| m.host_id == draft.host_id)
+                else {
+                    return Vec::new();
+                };
+                let account = current_account(&state, machine).map(|a| a.account_id.clone());
+                crate::skill_picker::for_draft(machine, account.as_ref())
+            }),
+        );
+        composer.append(skills.widget());
+        composer.append(&scroller);
+        composer.append(&controls);
+
+        let machine = gtk::MenuButton::builder()
+            .css_classes(["flat", "control"])
+            .tooltip_text("Where it runs")
+            .build();
+        let account = gtk::MenuButton::builder()
+            .css_classes(["flat", "control"])
+            .tooltip_text("The account it signs in with")
+            .build();
+        let labelled = |icon: &str, label: &str| {
+            let row = hbox(6);
+            row.add_css_class("dim-label");
+            row.append(&gtk::Image::from_icon_name(icon));
+            row.append(
+                &gtk::Label::builder()
+                    .label(label)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .build(),
+            );
+            row
+        };
+        // A chat works in a folder of its own, with nothing to branch from.
+        let worktree = labelled("folder-new-symbolic", "New worktree");
+        let branch = labelled("media-playlist-shuffle-symbolic", "From the default branch");
+        let footer = hbox(8);
+        footer.add_css_class("draft-footer");
+        footer.append(&machine);
+        footer.append(&account);
+        footer.append(&worktree);
+        footer.append(&gtk::Box::builder().hexpand(true).build());
+        footer.append(&branch);
+
+        let error = gtk::Label::builder()
+            .wrap(true)
+            .css_classes(["error"])
+            .visible(false)
+            .build();
+        let column = vbox(28);
+        column.set_valign(gtk::Align::Center);
+        column.set_vexpand(true);
+        column.append(&heading);
+        column.append(&starting);
+        let prompt = vbox(6);
+        prompt.append(&composer);
+        prompt.append(&footer);
+        column.append(&prompt);
+        column.append(&error);
+        let clamp = adw::Clamp::builder()
+            .maximum_size(760)
+            .tightening_threshold(600)
+            .child(&column)
+            .margin_start(24)
+            .margin_end(24)
+            .build();
+        let header = adw::HeaderBar::builder().show_title(false).build();
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&header);
+        view.set_content(Some(&clamp));
+        let page = adw::NavigationPage::builder()
+            .title("New Session")
+            .tag("draft")
+            .child(&view)
+            .build();
+        let actions = gio::SimpleActionGroup::new();
+        page.insert_action_group("draft", Some(&actions));
+
+        let this = Self {
+            page,
+            heading,
+            starting,
+            starting_text,
+            starting_line,
+            composer,
+            text,
+            placeholder,
+            model,
+            model_entry,
+            mode,
+            machine,
+            account,
+            worktree,
+            branch,
+            error,
+            actions,
+            skills,
+            state,
+        };
+        this.wire(&send);
+        this
+    }
+
+    pub fn page(&self) -> &adw::NavigationPage {
+        &self.page
+    }
+
+    pub fn set_sender(&self, sender: Sender) {
+        self.state.borrow_mut().sender = Some(sender);
+    }
+
+    /// Where a created session goes: the window opens it.
+    pub fn set_opened(&self, opened: Rc<dyn Fn(SessionKey)>) {
+        self.state.borrow_mut().opened = Some(opened);
+    }
+
+    /// What the heading's project button does: picks another project.
+    pub fn set_repick(&self, repick: Rc<dyn Fn()>) {
+        self.state.borrow_mut().repick = Some(repick);
+    }
+
+    /// Shows `draft`, with its machine's default provider, model, account and mode; the
+    /// prompt typed so far stays.
+    pub fn show(&self, draft: Draft, machines: &[Machine]) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.machines = machines.to_vec();
+            state.starting = None;
+            state.account = None;
+            let machine = machines.iter().find(|m| m.host_id == draft.host_id);
+            state.provider = machine.and_then(|m| default_provider(m, draft.project_id.as_ref()));
+            state.model = state
+                .provider
+                .as_ref()
+                .map(|p| default_model(p).to_owned())
+                .unwrap_or_default();
+            state.mode = Some(
+                machine
+                    .and_then(|m| {
+                        m.projects
+                            .iter()
+                            .find(|p| Some(&p.project_id) == draft.project_id.as_ref())
+                    })
+                    .and_then(|p| p.default_permission_mode)
+                    .unwrap_or(PermissionMode::FullAccess),
+            );
+            state.draft = Some(draft);
+        }
+        self.error.set_visible(false);
+        self.redraw();
+        let text = self.text.clone();
+        glib::idle_add_local_once(move || {
+            text.grab_focus();
+        });
+    }
+
+    /// Keeps the machines current while the draft shows.
+    pub fn show_machines(&self, machines: &[Machine]) {
+        if self.state.borrow().draft.is_none() {
+            return;
+        }
+        self.state.borrow_mut().machines = machines.to_vec();
+        self.redraw();
+    }
+
+    fn wire(&self, send: &gtk::Button) {
+        let page = self.clone();
+        send.connect_clicked(move |_| page.start());
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let page = self.clone();
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+            if !enter
+                || modifiers.intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK)
+            {
+                return glib::Propagation::Proceed;
+            }
+            // Enter picks the skill a `$` mention offers first.
+            if page.skills.is_open() {
+                return page.skills.key(key, modifiers);
+            }
+            page.start();
+            glib::Propagation::Stop
+        });
+        self.text.add_controller(keys);
+        let placeholder = self.placeholder.clone();
+        self.text.buffer().connect_changed(move |buffer| {
+            placeholder.set_visible(buffer.char_count() == 0);
+        });
+        let page = self.clone();
+        self.model_entry.connect_changed(move |entry| {
+            page.state.borrow_mut().model = entry.text().trim().to_owned();
+            page.redraw_model();
+        });
+        let page = self.clone();
+        self.model_entry
+            .connect_activate(move |_| page.model.popdown());
+
+        let picked = |name: &str, act: fn(&DraftPage, String)| {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let page = self.clone();
+            action.connect_activate(move |_, value| {
+                if let Some(value) = value.and_then(|v| v.get::<String>()) {
+                    act(&page, value);
+                    page.redraw();
+                }
+            });
+            self.actions.add_action(&action);
+        };
+        picked("machine", |page, host| {
+            let mut state = page.state.borrow_mut();
+            let host_id = HostId::new(host);
+            let Some(draft) = state.draft.as_mut() else {
+                return;
+            };
+            draft.host_id = host_id.clone();
+            let project = draft.project_id.clone();
+            // The provider stays while the machine has an account of it.
+            let machine = state
+                .machines
+                .iter()
+                .find(|m| m.host_id == host_id)
+                .cloned();
+            if let Some(machine) = machine {
+                let keeps = state
+                    .provider
+                    .as_ref()
+                    .is_some_and(|p| machine.accounts.iter().any(|a| a.provider == *p));
+                if !keeps {
+                    state.provider = default_provider(&machine, project.as_ref());
+                    state.model = state
+                        .provider
+                        .as_ref()
+                        .map(|p| default_model(p).to_owned())
+                        .unwrap_or_default();
+                }
+            }
+        });
+        picked("account", |page, id| {
+            let mut state = page.state.borrow_mut();
+            let id = AccountId::new(id);
+            let provider = state
+                .machines
+                .iter()
+                .flat_map(|m| &m.accounts)
+                .find(|a| a.account_id == id)
+                .map(|a| a.provider.clone());
+            // Another provider's account switches to that provider's default model.
+            if provider.is_some() && provider != state.provider {
+                state.model = provider
+                    .as_ref()
+                    .map(|p| default_model(p).to_owned())
+                    .unwrap_or_default();
+                state.provider = provider;
+            }
+            state.account = Some(id);
+        });
+        picked("mode", |page, name| {
+            page.state.borrow_mut().mode = MODES.into_iter().find(|mode| mode_name(*mode) == name);
+        });
+    }
+
+    /// Redraws the heading, the menus and the footer from the state.
+    fn redraw(&self) {
+        let state = self.state.borrow();
+        let Some(draft) = state.draft.clone() else {
+            return;
+        };
+        let machine = state.machines.iter().find(|m| m.host_id == draft.host_id);
+        let machine_name = machine.map(|m| m.name.clone()).unwrap_or_default();
+        let place = machine
+            .and_then(|m| {
+                m.projects
+                    .iter()
+                    .find(|p| Some(&p.project_id) == draft.project_id.as_ref())
+            })
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let chat = draft.project_id.is_none();
+
+        // What it asks, with where it runs as a button that picks another project.
+        while let Some(child) = self.heading.first_child() {
+            self.heading.remove(&child);
+        }
+        if chat {
+            self.heading.append(
+                &gtk::Label::builder()
+                    .label("Ask anything")
+                    .css_classes(["title-2"])
+                    .build(),
+            );
+        } else {
+            self.heading.append(
+                &gtk::Label::builder()
+                    .label("What should we build in")
+                    .css_classes(["title-2"])
+                    .build(),
+            );
+            let project = hbox(8);
+            project.append(
+                &gtk::Label::builder()
+                    .label(format!("{machine_name}/{place}"))
+                    .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                    .css_classes(["title-2"])
+                    .build(),
+            );
+            project.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+            let button = gtk::Button::builder()
+                .child(&project)
+                .tooltip_text("Start in another project")
+                .css_classes(["flat", "draft-project"])
+                .build();
+            let repick = state.repick.clone();
+            button.connect_clicked(move |_| {
+                if let Some(repick) = &repick {
+                    repick();
+                }
+            });
+            let ask = hbox(2);
+            ask.set_halign(gtk::Align::Center);
+            ask.append(&button);
+            ask.append(
+                &gtk::Label::builder()
+                    .label("?")
+                    .css_classes(["title-2"])
+                    .build(),
+            );
+            self.heading.append(&ask);
+        }
+        self.placeholder.set_label(if chat {
+            "Ask anything"
+        } else {
+            "Ask for changes, or describe what to build"
+        });
+        self.worktree.set_visible(!chat);
+        self.branch.set_visible(!chat);
+
+        // Where it runs: the connected machines with the project, or any for a chat.
+        let runs: Vec<&Machine> = state
+            .machines
+            .iter()
+            .filter(|m| {
+                m.connection == ConnectionState::Connected
+                    && m.hosts.is_empty()
+                    && draft
+                        .project_id
+                        .as_ref()
+                        .is_none_or(|id| m.projects.iter().any(|p| p.project_id == *id))
+            })
+            .collect();
+        let menu = gio::Menu::new();
+        for m in &runs {
+            menu.append(
+                Some(&m.name),
+                Some(&gio::Action::print_detailed_name(
+                    "draft.machine",
+                    Some(&m.host_id.as_str().to_variant()),
+                )),
+            );
+        }
+        self.machine.set_menu_model(Some(&menu));
+        self.machine
+            .set_child(Some(&control_label("computer-symbolic", &machine_name)));
+
+        let account = machine.and_then(|m| current_account(&state, m));
+        let menu = gio::Menu::new();
+        for a in machine.map(|m| m.accounts.as_slice()).unwrap_or_default() {
+            menu.append(
+                Some(&format!("{} · {}", a.label, provider_name(&a.provider))),
+                Some(&gio::Action::print_detailed_name(
+                    "draft.account",
+                    Some(&a.account_id.as_str().to_variant()),
+                )),
+            );
+        }
+        self.account.set_menu_model(Some(&menu));
+        self.account.set_child(Some(&control_label(
+            "avatar-default-symbolic",
+            account.map_or("No account", |a| a.label.as_str()),
+        )));
+
+        let menu = gio::Menu::new();
+        for mode in MODES {
+            let item = gio::MenuItem::new(
+                Some(mode_label(mode)),
+                Some(&gio::Action::print_detailed_name(
+                    "draft.mode",
+                    Some(&mode_name(mode).to_variant()),
+                )),
+            );
+            item.set_attribute_value("description", Some(&mode_description(mode).to_variant()));
+            menu.append_item(&item);
+        }
+        self.mode.set_menu_model(Some(&menu));
+        let mode = state.mode.unwrap_or(PermissionMode::FullAccess);
+        self.mode.set_label(mode_label(mode));
+        self.mode.set_tooltip_text(Some(mode_description(mode)));
+        drop(state);
+        self.redraw_model();
+    }
+
+    fn redraw_model(&self) {
+        let (label, model) = {
+            let state = self.state.borrow();
+            let label = if state.model.is_empty() {
+                format!(
+                    "{} default",
+                    state
+                        .provider
+                        .as_ref()
+                        .map(provider_name)
+                        .unwrap_or_default()
+                )
+            } else {
+                state.model.clone()
+            };
+            (label, state.model.clone())
+        };
+        self.model.set_label(label.trim());
+        if !self.model_entry.has_focus() && self.model_entry.text() != model {
+            self.model_entry.set_text(&model);
+        }
+    }
+
+    fn prompt(&self) -> String {
+        let buffer = self.text.buffer();
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string()
+    }
+
+    fn show_error(&self, error: Option<&str>) {
+        self.error.set_label(error.unwrap_or_default());
+        self.error.set_visible(error.is_some());
+    }
+
+    /// Creates the session and sends it the prompt, showing it starting meanwhile; once
+    /// created, the window opens it. A refusal puts the prompt back and says why.
+    fn start(&self) {
+        let prompt = self.prompt().trim().to_owned();
+        if prompt.is_empty() || self.state.borrow().starting.is_some() {
+            return;
+        }
+        let (draft, create, sender, machine_name) = {
+            let state = self.state.borrow();
+            let (Some(draft), Some(sender)) = (state.draft.clone(), state.sender.clone()) else {
+                return;
+            };
+            let machine = state.machines.iter().find(|m| m.host_id == draft.host_id);
+            let machine_name =
+                machine.map_or_else(|| "This machine".to_owned(), |m| m.name.clone());
+            let Some(account) = machine.and_then(|m| current_account(&state, m)) else {
+                let error = match state.provider.as_ref().map(provider_name) {
+                    Some(provider) => format!("{machine_name} has no {provider} account."),
+                    None => format!("{machine_name} has no account."),
+                };
+                drop(state);
+                self.show_error(Some(&error));
+                return;
+            };
+            let create = CommandBody::CreateSession {
+                repo: None,
+                project_id: draft.project_id.clone(),
+                chat: draft.project_id.is_none(),
+                branch: None,
+                account_id: Some(account.account_id.clone()),
+                provider: Some(account.provider.clone()),
+                model: (!state.model.is_empty()).then(|| state.model.clone()),
+                permission_mode: state.mode,
+                failover_pin: None,
+            };
+            (draft, create, sender, machine_name)
+        };
+        self.state.borrow_mut().starting = Some(prompt.clone());
+        self.starting_text.set_label(&prompt);
+        self.starting_line
+            .set_label(&format!("Starting a session on {machine_name}…"));
+        self.starting.set_visible(true);
+        self.heading.set_visible(false);
+        self.composer.set_sensitive(false);
+        self.show_error(None);
+        self.text.buffer().set_text("");
+        let page = self.clone();
+        glib::spawn_future_local(async move {
+            let created = match sender(draft.host_id.clone(), create).await {
+                Ok(CommandResult::SessionCreated { session_id }) => Ok(session_id),
+                Ok(_) => Err("The machine did not create a session.".to_owned()),
+                Err(message) => Err(message),
+            };
+            let sent = match created {
+                Ok(session_id) => sender(
+                    draft.host_id.clone(),
+                    CommandBody::SendPrompt {
+                        session_id: session_id.clone(),
+                        text: prompt.clone(),
+                        images: Vec::new(),
+                        files: Vec::new(),
+                    },
+                )
+                .await
+                .map(|_| session_id),
+                Err(message) => Err(message),
+            };
+            page.state.borrow_mut().starting = None;
+            page.starting.set_visible(false);
+            page.heading.set_visible(true);
+            page.composer.set_sensitive(true);
+            match sent {
+                Ok(session_id) => {
+                    let opened = page.state.borrow().opened.clone();
+                    page.state.borrow_mut().draft = None;
+                    if let Some(opened) = opened {
+                        opened(SessionKey {
+                            host_id: draft.host_id,
+                            session_id,
+                        });
+                    }
+                }
+                Err(message) => {
+                    page.text.buffer().set_text(&prompt);
+                    page.show_error(Some(&message));
+                }
+            }
+        });
+    }
+
+    /// Types `text` in the prompt and starts the session, as Enter does.
+    #[cfg(test)]
+    pub fn start_with(&self, text: &str) {
+        self.text.buffer().set_text(text);
+        self.start();
+    }
+
+    /// The heading's, the menus' and the footer's texts, and the error.
+    #[cfg(test)]
+    pub fn texts(&self) -> Vec<String> {
+        let mut texts = crate::transcript::texts(self.heading.upcast_ref());
+        for button in [&self.mode, &self.model, &self.machine, &self.account] {
+            texts.extend(crate::transcript::texts(button.upcast_ref()));
+        }
+        if self.worktree.get_visible() {
+            texts.push("New worktree".to_owned());
+        }
+        if self.error.get_visible() {
+            texts.push(self.error.label().to_string());
+        }
+        texts
+    }
+
+    /// Picks `value` from the menu `action`: `machine`, `account` or `mode`.
+    #[cfg(test)]
+    pub fn pick(&self, action: &str, value: &str) {
+        self.actions
+            .activate_action(action, Some(&value.to_variant()));
+    }
+}
+
+/// The account picked when it is of the provider on `machine`, else the default one.
+fn current_account<'a>(state: &State, machine: &'a Machine) -> Option<&'a Account> {
+    let project = state.draft.as_ref().and_then(|d| d.project_id.as_ref());
+    machine
+        .accounts
+        .iter()
+        .find(|a| {
+            Some(&a.account_id) == state.account.as_ref()
+                && Some(&a.provider) == state.provider.as_ref()
+        })
+        .or_else(|| default_account(machine, project, state.provider.as_ref()))
+}
+
+/// A footer menu's face: an icon and what it is set to.
+fn control_label(icon: &str, text: &str) -> gtk::Box {
+    let row = hbox(6);
+    row.append(&gtk::Image::from_icon_name(icon));
+    row.append(
+        &gtk::Label::builder()
+            .label(text)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(text.chars().count().min(8).try_into().unwrap_or(8))
+            .max_width_chars(24)
+            .build(),
+    );
+    row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(id: &str, provider: &str, used: f64, fallback: bool) -> Account {
+        serde_json::from_value(serde_json::json!({
+            "account_id": id, "provider": provider, "label": id, "fallback": fallback,
+            "usage": [{ "window": "five_hour", "used_percent": used }],
+        }))
+        .expect("an account")
+    }
+
+    #[test]
+    fn a_draft_starts_on_the_projects_account_else_the_one_with_most_room() {
+        let mut machine = crate::lists::tests::machine("h1", "box", Vec::new());
+        machine.accounts = vec![
+            account("codex", "codex", 10.0, false),
+            account("busy", "claude", 80.0, false),
+            account("calm", "claude", 20.0, false),
+            account("spare", "claude", 0.0, true),
+        ];
+        let claude = Provider::Claude;
+        assert_eq!(default_provider(&machine, None), Some(claude.clone()));
+        let picked = default_account(&machine, None, Some(&claude)).map(|a| a.account_id.as_str());
+        assert_eq!(picked, Some("calm"));
+        let mut project = crate::lists::tests::project("p", "api");
+        project.default_account = Some(AccountId::new("codex"));
+        machine.projects = vec![project];
+        let p = ProjectId::new("p");
+        assert_eq!(default_provider(&machine, Some(&p)), Some(Provider::Codex));
+        assert_eq!(
+            default_account(&machine, Some(&p), Some(&Provider::Codex))
+                .map(|a| a.account_id.as_str()),
+            Some("codex")
+        );
+        assert_eq!(default_model(&claude), "claude-opus-5-5");
+        assert_eq!(provider_name(&Provider::Opencode), "OpenCode");
+        assert_eq!(provider_name(&Provider::Other("amp".to_owned())), "Amp");
+    }
+}

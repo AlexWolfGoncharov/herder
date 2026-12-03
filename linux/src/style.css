@@ -1205,4 +1205,64 @@ button.agent-card {
 /* The launch splash, on the window's own ground. */
 .splash {
   background-color: @window_bg_color;
+/* The `$` skill mentions offered above the prompt, the first one Return picks. */
+.skill-picker {
+  background: none;
+  border-bottom: 1px solid alpha(currentColor, 0.1);
+  margin-bottom: 4px;
+}
+
+.skill-option {
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+
+.skill-option.first {
+  background-color: alpha(currentColor, 0.08);
+}
+
+/* A new session's empty chat: its question over the prompt, and what it runs on under it. */
+.draft-heading button.draft-project {
+  padding: 0 6px;
+}
+
+.draft-footer {
+  padding: 0 2px;
+}
+
+.draft-footer menubutton.control > button {
+  padding: 2px 8px;
+  min-height: 28px;
+}
+
+/* New Session's palette and its Add project form. */
+.pick-search {
+  margin: 12px 14px;
+}
+
+.pick-row {
+  padding: 6px 4px;
+}
+
+.add-project {
+  padding: 24px;
+}
+
+.folder-browser {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.12);
+  border-radius: 8px;
+}
+
+.folder-bar {
+  padding: 0 6px;
+  min-height: 30px;
+}
+
+.folder-row {
+  padding: 4px 6px;
+}
+
+.folder-list row.picked {
+  background-color: alpha(currentColor, 0.08);
 }

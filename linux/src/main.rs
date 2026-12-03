@@ -10,7 +10,9 @@
 //! - `hub`: Hub: the hubs, their machines and their remote access.
 //! - `integrations`: Integrations: the machines' bots, their pages, and the catalog.
 //! - `machines`: a machine's page, and adding a machine.
-//! - `new_session`: the New Session dialog.
+//! - `new_session`: the New Session picker.
+//! - `draft`: a new session's empty chat.
+//! - `folders`: the folder browser.
 //! - `prs`: pull requests, in the session view and in the window's list of all of them.
 //! - `session_view`, `transcript`, `tools`, `markdown`: the open session, its transcript and
 //!   composer.
@@ -36,12 +38,16 @@ mod bots;
 mod checkpoints;
 #[cfg(target_os = "linux")]
 mod children;
+#[cfg(target_os = "linux")]
+mod draft;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e;
 #[cfg(target_os = "linux")]
 mod failures;
 #[cfg(target_os = "linux")]
 mod find;
+#[cfg(target_os = "linux")]
+mod folders;
 #[cfg(target_os = "linux")]
 mod hub;
 #[cfg(target_os = "linux")]
@@ -82,6 +88,8 @@ mod session;
 mod session_view;
 #[cfg(target_os = "linux")]
 mod shortcuts;
+#[cfg(target_os = "linux")]
+mod skill_picker;
 #[cfg(target_os = "linux")]
 mod skills;
 #[cfg(target_os = "linux")]

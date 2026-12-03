@@ -1750,3 +1750,101 @@ fn extras_screenshots() {
     settle(Duration::from_millis(1350));
     capture(&splash.root(), &dir.join("splash.png"));
 }
+
+/// Starting a session over the demo fleet: New Session's palette and its Add project form with
+/// the folder browser, a project's draft, and the `$` skills over a session's prompt:
+/// `cargo test -p herder-gtk start_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-start/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn start_screenshots() {
+    use herder_protocol::{CommandBody, CommandResult, DirectoryEntry, SessionSkill, SkillSource};
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("linux-start");
+    let sender: crate::session_view::Sender = std::rc::Rc::new(|_, command| {
+        Box::pin(async move {
+            Ok(match command {
+                CommandBody::ListDirectory { .. } => CommandResult::Directory {
+                    path: "/home/dev/Projects".to_owned(),
+                    entries: [
+                        ("app", true),
+                        ("site", true),
+                        ("api-gateway", true),
+                        ("Archive", false),
+                        ("experiments", false),
+                        ("notes", false),
+                    ]
+                    .into_iter()
+                    .map(|(name, is_repo)| DirectoryEntry {
+                        name: name.to_owned(),
+                        is_dir: true,
+                        is_repo,
+                    })
+                    .collect(),
+                },
+                _ => CommandResult::Applied,
+            })
+        })
+    });
+    let window = MainWindow::new(None);
+    window.set_sender(std::rc::Rc::clone(&sender));
+    let mut fleet = machines(SessionStatus::Idle);
+    fleet[0].projects = vec![
+        crate::lists::tests::project("p-app", "app"),
+        crate::lists::tests::project("p-site", "site"),
+    ];
+    let skill = |name: &str, description: &str| SessionSkill {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        source: SkillSource::Library,
+        path: None,
+    };
+    fleet[0].session_skills.insert(
+        herder_protocol::SessionId::new("s-api"),
+        vec![
+            skill("review-pr", "Review a pull request for bugs and style"),
+            skill("release", "Cut a release: changelog, tag and publish"),
+            skill("refactor", "Restructure code without changing behaviour"),
+        ],
+    );
+    window.show_machines(&fleet);
+    window.present();
+    window.set_size(1100, 720);
+
+    let dialog = crate::new_session::dialog(
+        &window.root(),
+        &fleet,
+        Some(std::rc::Rc::clone(&sender)),
+        std::rc::Rc::new(|_| {}),
+    );
+    settle(Duration::from_millis(2500));
+    capture(&window.root(), &dir.join("new-session.png"));
+    if let Some(stack) = dialog.child().and_downcast::<gtk::Stack>() {
+        stack.set_visible_child_name("add");
+    }
+    settle(Duration::from_millis(1200));
+    capture(&window.root(), &dir.join("add-project.png"));
+    dialog.force_close();
+
+    window.open_draft(crate::draft::Draft {
+        host_id: herder_protocol::HostId::new("h1"),
+        project_id: Some(herder_protocol::ProjectId::new("p-app")),
+    });
+    settle(Duration::from_millis(1000));
+    capture(&window.root(), &dir.join("draft.png"));
+
+    let key = SessionKey {
+        host_id: herder_protocol::HostId::new("h1"),
+        session_id: herder_protocol::SessionId::new("s-api"),
+    };
+    let (_, update) = moment("chat");
+    window.apply(&key, &update);
+    window.open(&key);
+    window.session_view().type_prompt("Before merging, run $re");
+    settle(Duration::from_millis(1000));
+    capture(&window.root(), &dir.join("skill-picker.png"));
+}
