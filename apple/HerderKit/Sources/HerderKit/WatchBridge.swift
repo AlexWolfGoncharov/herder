@@ -1,5 +1,6 @@
 import Foundation
 import Herder
+import Observation
 import WatchLink
 #if os(iOS)
 import WatchConnectivity
@@ -159,15 +160,29 @@ final class WatchBridge: NSObject {
         guard let fleet, shown != .closed else { return }
         let shown = shown
         pushes = Task { [weak self] in
-            let changes = Observations { @MainActor in Self.message(shown, of: fleet) }
             // The first is what the watch was just answered.
             var last: WatchMessage?
-            for await message in changes {
-                guard !Task.isCancelled else { return }
+            await Self.follow({ Self.message(shown, of: fleet) }, every: Self.pushEvery) { message in
                 if let last, message != last { self?.push(message) }
                 last = message
-                try? await Task.sleep(for: Self.pushEvery)
             }
+        }
+    }
+
+    /// Hands `body` what `read` returns now, and again each time what it read changes, at most
+    /// once `every`, until the task is cancelled. Not `Observations`: its closure, isolated and
+    /// typed-throwing, crashes Xcode 26.6's compiler as it emits the thunk for it.
+    private static func follow<T>(_ read: () -> T, every: Duration, _ body: (T) -> Void) async {
+        while !Task.isCancelled {
+            let (changed, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+            let value = withObservationTracking(read) {
+                signal.yield()
+                signal.finish()
+            }
+            body(value)
+            try? await Task.sleep(for: every)
+            // A change during the wait is already in the stream.
+            for await _ in changed { break }
         }
     }
 
