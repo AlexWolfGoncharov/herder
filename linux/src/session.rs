@@ -34,6 +34,8 @@ pub struct Session {
     pub permission_mode: PermissionMode,
     /// Latest status, as its events say.
     pub status: SessionStatus,
+    /// When a usage-limited turn is retried, while the session waits for the limit's reset.
+    pub retry_at: Option<Timestamp>,
     /// Completed transcript entries, oldest first. Only ever extended.
     pub entries: Vec<Entry>,
     /// Items streaming now, with their text so far.
@@ -162,6 +164,7 @@ impl Default for Session {
             provider: None,
             permission_mode: PermissionMode::Ask,
             status: SessionStatus::Idle,
+            retry_at: None,
             entries: Vec::new(),
             streaming: Vec::new(),
             turn_started: None,
@@ -290,8 +293,9 @@ impl Session {
                 self.task.clone_from(task);
                 None
             }
-            EventBody::SessionStatusChanged { status, .. } => {
+            EventBody::SessionStatusChanged { status, retry_at } => {
                 self.status = *status;
+                self.retry_at = *retry_at;
                 None
             }
             EventBody::BranchCheckedOut { branch } => {

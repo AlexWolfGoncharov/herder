@@ -15,7 +15,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::pango;
 use herder_protocol::{
-    CiStatus, ErrorClass, Item, ItemBody, ItemId, PrState, PullRequest, ReviewStatus, SessionId,
+    CiStatus, ErrorClass, Item, ItemBody, ItemId, PrState, PullRequest, ReviewStatus, SessionHead,
+    SessionId, SessionStatus,
 };
 use serde_json::Value;
 
@@ -35,6 +36,12 @@ pub struct Context<'a> {
     pub open_child: &'a Rc<dyn Fn(SessionId)>,
     /// The session's images, for its prompts' thumbnails.
     pub gallery: &'a Gallery,
+    /// The sessions of its machine, for its children's states.
+    pub heads: &'a [SessionHead],
+    /// Where the session stands, for a failure's card.
+    pub situation: &'a crate::failures::Situation,
+    /// What a failure's card, by its entry, asks of the view.
+    pub ask_failure: &'a Rc<dyn Fn(usize, crate::failures::Asked)>,
 }
 
 /// What an entry's drawing depends on beyond the entry itself, which never changes: a
@@ -63,6 +70,11 @@ pub fn signature(session: &Session, entry: &Entry) -> String {
 
 /// The widget of `entry`; `None` for a tool result drawn with its call.
 pub fn entry(cx: &Context, entry: &Entry) -> Option<gtk::Widget> {
+    let at = cx
+        .session
+        .entries
+        .iter()
+        .position(|known| std::ptr::eq(known, entry));
     let widget: gtk::Widget = match entry {
         Entry::Item(item) => return self::item(cx, item, false),
         Entry::Notice { text, attention } => {
@@ -97,20 +109,38 @@ pub fn entry(cx: &Context, entry: &Entry) -> Option<gtk::Widget> {
             row.append(&text);
             row.upcast()
         }
-        Entry::TurnFailed { class, message } => {
-            let card = vbox(4);
-            card.add_css_class("failure");
-            card.add_css_class("block");
-            let title = line_label(&format!("✗ turn failed · {}", class_text(*class)));
-            title.add_css_class("failure-title");
-            card.append(&title);
-            card.append(&wrapped(message, false));
-            if let Some(hint) = class_hint(*class) {
-                let hint = wrapped(hint, false);
-                hint.add_css_class("muted");
-                card.append(&hint);
+        Entry::TurnFailed { .. } => {
+            use crate::failures::{Card, failure, time};
+            let at = at?;
+            let situation = cx.situation;
+            let failure = failure(&cx.session.entries, at, situation.dismissed.contains(&at))?;
+            let standing = failure.resolution.is_none();
+            let waiting = situation
+                .retry_at
+                .filter(|_| standing && situation.waiting.contains(&at));
+            if let Some(reset) = waiting {
+                let label = line_label(&format!(
+                    "Usage limit reached · sends when it resets at {}",
+                    time(reset)
+                ));
+                label.add_css_class("notice");
+                label.set_tooltip_text(Some(&failure.message));
+                label.upcast()
+            } else if standing && situation.status != SessionStatus::Archived {
+                let card = Card::new(&failure, situation);
+                let ask = Rc::clone(cx.ask_failure);
+                crate::failures::card(&failure, &card, Rc::new(move |asked| ask(at, asked)))
+                    .upcast()
+            } else {
+                let label = line_label(&failure.line());
+                label.add_css_class(if standing || failure.class != ErrorClass::Auth {
+                    "failure-line"
+                } else {
+                    "notice"
+                });
+                label.set_tooltip_text(Some(&failure.message));
+                label.upcast()
             }
-            card.upcast()
         }
         Entry::Switch(text) => {
             let row = hbox(12);
@@ -139,18 +169,9 @@ pub fn entry(cx: &Context, entry: &Entry) -> Option<gtk::Widget> {
             label.add_css_class("notice");
             label.upcast()
         }
-        Entry::Child { session_id, task } => {
-            let line = tool_line("◇", "Task", task, &[("open ›".to_owned(), "tool-args")]);
-            let button = gtk::Button::builder()
-                .child(&line)
-                .css_classes(["flat", "tool-header"])
-                .tooltip_text("Open the child session")
-                .halign(gtk::Align::Start)
-                .build();
-            let open = Rc::clone(cx.open_child);
-            let child = session_id.clone();
-            button.connect_clicked(move |_| open(child.clone()));
-            button.upcast()
+        Entry::Child { .. } => {
+            let children = crate::children::run(&cx.session.entries, at?)?;
+            crate::children::card(&children, cx.heads, cx.open_child).upcast()
         }
         Entry::Report { summary } => {
             let label = line_label(&format!("↳ report: {}", first_line(summary)));
@@ -750,28 +771,6 @@ fn pr_line(pr: &PullRequest) -> gtk::Box {
     let line = tool_line("⎇", &format!("#{}", pr.number), &args.join(" · "), &[]);
     line.set_tooltip_text(Some(&pr.url));
     line
-}
-
-fn class_text(class: ErrorClass) -> &'static str {
-    match class {
-        ErrorClass::LimitReached => "limit reached",
-        ErrorClass::Auth => "login needed",
-        ErrorClass::Unreachable => "provider unreachable",
-        ErrorClass::Transient => "temporary failure",
-        ErrorClass::Fatal => "failed",
-    }
-}
-
-fn class_hint(class: ErrorClass) -> Option<&'static str> {
-    match class {
-        ErrorClass::LimitReached => {
-            Some("Switch to another account, or wait for the limit to reset.")
-        }
-        ErrorClass::Auth => Some("Log the account in again on its machine."),
-        ErrorClass::Unreachable => Some("Check the machine's network, then send the prompt again."),
-        ErrorClass::Transient => Some("Send the prompt again to retry."),
-        ErrorClass::Fatal => None,
-    }
 }
 
 pub fn hbox(spacing: i32) -> gtk::Box {

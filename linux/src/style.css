@@ -989,3 +989,142 @@ statuspage.compact > scrolledwindow > viewport > box {
   color: alpha(currentColor, 0.7);
 }
 .link-small.accent { color: @accent_color; }
+/* The queue over the composer: its messages in the order they run. */
+.queue-tray {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.1);
+  border-radius: 14px;
+  margin-bottom: 8px;
+}
+
+.queue-heading {
+  padding: 8px 14px;
+}
+
+.queue-list {
+  background: none;
+}
+
+.queue-list > row {
+  border-top: 1px solid alpha(currentColor, 0.06);
+}
+
+.queued-row {
+  padding: 0 10px 0 14px;
+}
+
+button.pill-small {
+  padding: 2px 10px;
+  min-height: 24px;
+  border-radius: 999px;
+  font-size: 0.9em;
+}
+
+/* Find in the transcript, and the blocks it matches. */
+.find-bar {
+  background-color: @popover_bg_color;
+  border: 1px solid alpha(currentColor, 0.12);
+  border-radius: 10px;
+  padding: 4px 6px 4px 12px;
+  box-shadow: 0 2px 8px alpha(black, 0.25);
+}
+
+.find-match {
+  background-color: alpha(@accent_bg_color, 0.12);
+  border-radius: 6px;
+}
+
+.find-current {
+  background-color: alpha(@accent_bg_color, 0.3);
+  border-radius: 6px;
+}
+
+/* The checkpoint rail's card. */
+.checkpoint-card {
+  padding: 6px;
+}
+
+/* The children an agent spawned. */
+.children-card {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.1);
+  border-radius: 10px;
+  margin: 4px 0;
+}
+
+.children-heading {
+  padding: 9px 12px;
+}
+
+.children-list {
+  background: none;
+  margin: 0 6px 6px 6px;
+  border: 1px solid alpha(currentColor, 0.08);
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.children-list > row {
+  border-radius: 7px;
+}
+
+.child-row {
+  padding: 6px 8px;
+}
+
+.child-dot {
+  font-size: 0.8em;
+}
+
+/* A standing failure, with its fixes. */
+.failure-card {
+  background-color: @card_bg_color;
+  border: 1.5px solid alpha(@herder_attention, 0.7);
+  border-radius: 10px;
+  padding: 14px;
+  margin: 6px 0;
+}
+
+.failure-card.problem {
+  border-color: alpha(@herder_error, 0.7);
+}
+
+.failure-card .failure-icon {
+  color: @herder_attention;
+}
+
+.failure-card.problem .failure-icon {
+  color: @herder_error;
+}
+
+.failure-details {
+  background-color: @window_bg_color;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.failure-line {
+  color: @herder_error;
+}
+
+/* The inspector beside the transcript. */
+.inspector {
+  border-left: 1px solid alpha(currentColor, 0.1);
+}
+
+.inspector-content {
+  padding: 8px 12px 12px 12px;
+}
+
+.moment-group.turn {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.08);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.stat-tile {
+  background-color: @card_bg_color;
+  border-radius: 8px;
+  padding: 10px 12px;
+}

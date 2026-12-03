@@ -1815,7 +1815,7 @@ fn provider_name(provider: &Provider) -> String {
     )
 }
 
-fn mode_label(mode: PermissionMode) -> &'static str {
+pub fn mode_label(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::ReadOnly => "Read only",
         PermissionMode::Ask => "Ask",

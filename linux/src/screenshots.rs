@@ -277,6 +277,41 @@ pub fn moment(name: &str) -> (SessionStatus, SessionUpdate) {
             });
             SessionStatus::Running
         }
+        "failed" => {
+            bodies.push((
+                40,
+                None,
+                EventBody::TurnStarted {
+                    turn_id: TurnId::new("t2"),
+                },
+            ));
+            bodies.push((
+                40,
+                Some("dev"),
+                item(
+                    "u2",
+                    "t2",
+                    ItemBody::UserMessage {
+                        text: "Good. Now document the endpoint in the README.".to_owned(),
+                        attachments: Vec::new(),
+                    },
+                ),
+            ));
+            bodies.push((
+                30,
+                None,
+                EventBody::TurnFailed {
+                    turn_id: TurnId::new("t2"),
+                    error: herder_protocol::TurnError {
+                        class: herder_protocol::ErrorClass::LimitReached,
+                        message:
+                            "Claude usage limit reached · your limit resets 5:20pm (Europe/Vilnius)"
+                                .to_owned(),
+                    },
+                },
+            ));
+            SessionStatus::Idle
+        }
         "approval" => {
             bodies.push((
                 40,
@@ -1275,4 +1310,120 @@ fn secret_screenshots() {
         capture(&card, &dir.join(format!("{name}.png")));
         capture(&window.root(), &dir.join(format!("{name}-window.png")));
     }
+}
+
+/// The api session's extras: the queue over the composer, find, the checkpoint rail, the
+/// children card, a usage limit's card and the inspector:
+/// `cargo test -p herder-gtk session_extras_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-session-extras/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn session_extras_screenshots() {
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("linux-session-extras");
+    let key = SessionKey {
+        host_id: herder_protocol::HostId::new("h1"),
+        session_id: herder_protocol::SessionId::new("s-api"),
+    };
+    let shot = |moment_name: &str,
+                fleet: &dyn Fn(&mut Vec<Machine>),
+                act: &dyn Fn(&MainWindow),
+                file: &str| {
+        let window = MainWindow::new(None);
+        window.set_sender(std::rc::Rc::new(|_, _| {
+            Box::pin(async { Ok(herder_protocol::CommandResult::Applied) })
+        }));
+        let (status, update) = moment(moment_name);
+        let mut machines = machines(status);
+        fleet(&mut machines);
+        window.show_machines(&machines);
+        window.apply(&key, &update);
+        window.open(&key);
+        window.present();
+        window.set_size(
+            if file.starts_with("inspector") {
+                1440
+            } else {
+                1100
+            },
+            760,
+        );
+        settle(Duration::from_millis(800));
+        act(&window);
+        settle(Duration::from_millis(600));
+        window.session_view().scroll_to_end();
+        settle(Duration::from_millis(1200));
+        // A card alone, as the Mac's shots of one frame it.
+        match window
+            .session_view()
+            .transcript_widget(file.trim_end_matches(".png"))
+        {
+            Some(card) if file == "failure-card.png" => capture(&card, &dir.join(file)),
+            _ => capture(&window.root(), &dir.join(file)),
+        }
+        window.root().close();
+    };
+    let queued = |id: &str, text: &str, agent: bool| -> herder_protocol::QueuedPrompt {
+        serde_json::from_value(json!({
+            "prompt_id": id, "text": text, "images": if id == "q1" { 1 } else { 0 }, "files": 0,
+            "by": "dev",
+            "agent_message": agent.then(|| json!({
+                "sender_session_id": "s-docs", "message_id": "m1", "hop_count": 1,
+                "permission_ceiling": "ask",
+            })),
+        }))
+        .expect("a queued prompt")
+    };
+    shot(
+        "chat",
+        &|machines| {
+            machines[0].sessions[0].queue = vec![
+                queued("q1", "Then add a metrics endpoint next to it", false),
+                queued("q2", "The docs site says the port is 8080, not 3000", true),
+                queued("q3", "And note both in the changelog", false),
+            ];
+        },
+        &|window| window.session_view().queue_tray().hover_all(),
+        "queue-tray.png",
+    );
+    shot(
+        "chat",
+        &|_| {},
+        &|window| {
+            let view = window.session_view();
+            view.activate("find");
+            view.find_bar().type_query("router");
+        },
+        "find.png",
+    );
+    shot(
+        "switched",
+        &|_| {},
+        &|window| {
+            window.session_view().checkpoint_rail().hover_at(0);
+        },
+        "checkpoints.png",
+    );
+    shot("chat", &|_| {}, &|_| {}, "children-card.png");
+    shot("failed", &|_| {}, &|_| {}, "failure-card.png");
+    shot(
+        "failed",
+        &|_| {},
+        &|window| {
+            window.session_view().open_inspector();
+        },
+        "inspector-events.png",
+    );
+    shot(
+        "failed",
+        &|_| {},
+        &|window| {
+            window.session_view().open_inspector().pick("stats");
+        },
+        "inspector-stats.png",
+    );
 }
