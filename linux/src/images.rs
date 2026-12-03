@@ -245,6 +245,17 @@ impl Thumb {
         )
     }
 
+    /// `texture` at `width` × `height`, as the artifact viewer zooms it.
+    pub fn sized(texture: &gdk::Texture, width: i32, height: i32) -> Self {
+        Self::new(Some(texture), width, height)
+    }
+
+    /// Draws it at `width` × `height` from now on.
+    pub fn set_size(&self, width: i32, height: i32) {
+        self.imp().size.set((width, height));
+        self.queue_resize();
+    }
+
     /// Whether it shows a picture.
     #[cfg(test)]
     pub fn has_picture(&self) -> bool {

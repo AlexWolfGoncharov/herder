@@ -81,7 +81,7 @@ pub fn groups(entries: &[Entry]) -> Vec<Group> {
                 *tools.entry(name.clone()).or_default() += 1;
                 None
             }
-            Entry::Item(_) | Entry::Notice { .. } => None,
+            Entry::Item(_) | Entry::Notice { .. } | Entry::Artifact(_) => None,
             Entry::TurnEnded {
                 took, interrupted, ..
             } => Some(if *interrupted {

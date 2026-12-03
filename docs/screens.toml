@@ -206,13 +206,13 @@ linux = "linux/src/failures.rs:card"
 id = "artifacts"
 name = "Artifact viewer"
 apple = "ArtifactViewer"
-linux = { todo = "P26.43" }
+linux = "linux/src/artifacts.rs:Viewer"
 
 [[screen]]
 id = "native-agent"
 name = "Sub-agent page"
 apple = "NativeAgentPage"
-linux = { todo = "P26.43" }
+linux = "linux/src/agents.rs:AgentPage"
 
 [[screen]]
 id = "terminal"

@@ -42,6 +42,10 @@ pub struct Context<'a> {
     pub situation: &'a crate::failures::Situation,
     /// What a failure's card, by its entry, asks of the view.
     pub ask_failure: &'a Rc<dyn Fn(usize, crate::failures::Asked)>,
+    /// The session's artifacts, for their cards.
+    pub artifacts: &'a crate::artifacts::Hooks,
+    /// Opens a sub-agent's page, from its card.
+    pub open_agent: &'a Rc<dyn Fn(ItemId)>,
 }
 
 /// What an entry's drawing depends on beyond the entry itself, which never changes: a
@@ -54,12 +58,14 @@ pub fn signature(session: &Session, entry: &Entry) -> String {
             body: ItemBody::ToolCall { .. },
             ..
         }) => format!(
-            "{:?} {:?} {:?} {}",
+            "{:?} {:?} {:?} {:?} {}",
             session
                 .result(id)
                 .map(|(output, error)| (output.len(), error)),
             session.tool_approval(id),
             session.took(id),
+            // A sub-agent's card shows how it stands.
+            crate::agents::Agent::find(session, id).map(|agent| (agent.outcome, agent.launched)),
             // Only a call without its result shows whether a turn runs.
             session.result(id).is_none() && session.running()
         ),
@@ -76,6 +82,8 @@ pub fn entry(cx: &Context, entry: &Entry) -> Option<gtk::Widget> {
         .iter()
         .position(|known| std::ptr::eq(known, entry));
     let widget: gtk::Widget = match entry {
+        // A sub-agent's items show on its page.
+        Entry::Item(item) if item.parent_call_id.is_some() => return None,
         Entry::Item(item) => return self::item(cx, item, false),
         Entry::Notice { text, attention } => {
             let label = line_label(text);
@@ -183,6 +191,7 @@ pub fn entry(cx: &Context, entry: &Entry) -> Option<gtk::Widget> {
             let pr = cx.session.prs.iter().find(|pr| pr.number == *number)?;
             pr_line(pr).upcast()
         }
+        Entry::Artifact(artifact) => crate::artifacts::card(artifact, cx.artifacts).upcast(),
     };
     Some(widget)
 }
@@ -196,7 +205,15 @@ pub fn item(cx: &Context, item: &Item, streaming: bool) -> Option<gtk::Widget> {
         }
         ItemBody::AssistantMessage { text } => assistant(text, streaming).upcast(),
         ItemBody::Reasoning { text } => thought(cx, &item.id, text, streaming),
-        ItemBody::ToolCall { name, input } => tool(cx, &item.id, name, input),
+        ItemBody::ToolCall { name, input } => {
+            match (item.parent_call_id.is_none())
+                .then(|| crate::agents::Agent::of(cx.session, item))
+                .flatten()
+            {
+                Some(agent) => crate::agents::card(&agent, cx.open_agent).upcast(),
+                None => tool(cx, &item.id, name, input),
+            }
+        }
         ItemBody::ToolResult {
             call_id,
             output,
