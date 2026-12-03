@@ -200,6 +200,8 @@ pub trait Services: Send + Sync {
     fn install(&self, service: &Service) -> Result<()>;
     /// Whether `service` is installed.
     fn is_installed(&self, service: &Service) -> bool;
+    /// Stops and removes `service`.
+    fn uninstall(&self, service: &Service) -> Result<()>;
     /// Where `service` logs, to point at when it does not come up.
     fn log_hint(&self, service: &Service) -> String;
 }
@@ -214,6 +216,10 @@ impl Services for System {
 
     fn is_installed(&self, service: &Service) -> bool {
         is_installed(service)
+    }
+
+    fn uninstall(&self, service: &Service) -> Result<()> {
+        uninstall(service)
     }
 
     fn log_hint(&self, service: &Service) -> String {

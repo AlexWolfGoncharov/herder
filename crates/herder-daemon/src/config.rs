@@ -367,6 +367,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Logging settings.
     pub log: LogConfig,
+    /// What reading the file rewrote in it, once, from before the vault became the hub
+    /// ([`crate::migrate`]): logged when the daemon starts, as logging is not up yet.
+    pub migrated: Vec<String>,
     /// The provider accounts sessions may run on.
     pub accounts: Accounts,
     /// The CLI to run per provider, where it is not the provider's own name on `PATH`.
@@ -568,6 +571,9 @@ pub enum LogFormat {
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ConfigFile {
+    /// What reading the file rewrote in it; see [`Config::migrated`].
+    #[serde(skip)]
+    migrated: Vec<String>,
     listen: Listen,
     tunnel: Option<SocketAddr>,
     public_addresses: Vec<String>,
@@ -597,6 +603,7 @@ impl Default for ConfigFile {
             ))),
             tunnel: None,
             public_addresses: Vec::new(),
+            migrated: Vec::new(),
             data_dir: None,
             log: LogConfig::default(),
             accounts: Vec::new(),
@@ -943,6 +950,7 @@ fn resolve(
         public_addresses,
         data_dir,
         log: file.log,
+        migrated: file.migrated,
         accounts,
         binaries,
         clis,
@@ -2649,8 +2657,10 @@ fn read(path: &Path) -> Result<Option<ConfigFile>> {
             return Err(err).with_context(|| format!("reading config file {}", path.display()));
         }
     };
-    let file =
+    let (text, migrated) = crate::migrate::config_file(path, text)?;
+    let mut file: ConfigFile =
         toml::from_str(&text).with_context(|| format!("invalid config file {}", path.display()))?;
+    file.migrated = migrated;
     Ok(Some(file))
 }
 
@@ -2932,6 +2942,7 @@ mod tests {
                     level: "debug".to_owned(),
                     format: LogFormat::Json,
                 },
+                migrated: Vec::new(),
                 accounts: Accounts::new(),
                 binaries: HashMap::new(),
                 clis: HashMap::new(),

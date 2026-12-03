@@ -64,6 +64,7 @@ impl LocalHub {
     /// Writes its config and secrets key unless they are there, then installs and starts its
     /// service. `report` hears each step done.
     pub fn install(&self, report: &mut dyn FnMut(String)) -> Result<()> {
+        crate::migrate::vault_install(self, report)?;
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -205,7 +206,7 @@ pub fn config_path(dir: &Path) -> PathBuf {
 }
 
 /// The file holding the hub's secrets key, as its service's environment.
-fn key_path(dir: &Path) -> PathBuf {
+pub(crate) fn key_path(dir: &Path) -> PathBuf {
     dir.join("hub.env")
 }
 
@@ -300,6 +301,11 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|s| s.label == service.label)
+        }
+
+        fn uninstall(&self, service: &Service) -> Result<()> {
+            self.0.lock().unwrap().retain(|s| s.label != service.label);
+            Ok(())
         }
 
         fn log_hint(&self, _: &Service) -> String {

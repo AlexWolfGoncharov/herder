@@ -55,6 +55,14 @@ Reinstalling keeps the dir, so the hub comes back with its devices, sessions and
 `herder update` restarts an installed hub onto the new binary along with the daemon's
 service, so the two never run different versions.
 
+A vault set up by `herder vault install` before 0.25, in `~/.local/share/herder-vault`,
+fails to start after an update: run `herder hub install` once. It removes the vault's
+service, moves its dir to `herder-hub` with its config and key renamed, and installs the
+hub's service; the hub moves `db/vault.db` to `db/hub.db` when it starts. A config with a
+`[vault]` table or `mode = "vault"` is rewritten on the next start, keeping the original as
+`<file>.bak-<unix time>`. A hub given its key in `HERDER_VAULT_SECRETS_KEY` refuses to start
+until it is renamed `HERDER_HUB_SECRETS_KEY`.
+
 ### CLIProxyAPI on a machine
 
 `herder hub install` also runs a [CLIProxyAPI](#provider-logins) next to the hub, holding
