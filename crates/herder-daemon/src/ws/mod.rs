@@ -459,7 +459,9 @@ impl<B: Backend> Shared<B> {
             }
             command @ (CommandBody::GetRemoteAccess
             | CommandBody::EnrollWireGuard { .. }
-            | CommandBody::UnenrollWireGuard) => {
+            | CommandBody::UnenrollWireGuard
+            | CommandBody::RegisterPush { .. }
+            | CommandBody::UnregisterPush) => {
                 return self.backend.device_command(identity, command).await;
             }
             command => return self.run(&identity.user_id, command_id, command).await,

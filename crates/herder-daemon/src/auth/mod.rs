@@ -149,6 +149,10 @@ pub struct Device {
     /// (`docs/remote-access.md`): it goes with the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wireguard: Option<WireGuardPeer>,
+    /// Where the hub pushes its notifications, when it registered for them
+    /// (`register_push`): it goes with the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<herder_protocol::PushRegistration>,
 }
 
 /// A device's key for the hub's WireGuard endpoint, and its address inside the tunnel.
@@ -624,6 +628,7 @@ impl Auth {
             role: pending.device_role,
             last_seen: Some(now),
             wireguard: None,
+            push: None,
         };
         users.devices.push(device.clone());
         self.save(&users).map_err(|err| {
@@ -885,6 +890,94 @@ impl Auth {
             code: ErrorCode::Internal,
             message: format!("{err:#}"),
         })?;
+        state.users = users;
+        Ok(())
+    }
+
+    /// Keeps `registration` as where the hub pushes device `device_id`'s notifications, or
+    /// drops what it registered with `None`, and takes the token from any other device that
+    /// registered it.
+    pub fn set_push(
+        &self,
+        device_id: &DeviceId,
+        registration: Option<herder_protocol::PushRegistration>,
+    ) -> Result<(), ErrorInfo> {
+        if let Some(registration) = &registration {
+            let hex = !registration.token.is_empty()
+                && registration.token.len() <= 400
+                && registration.token.bytes().all(|b| b.is_ascii_hexdigit());
+            if !hex {
+                return Err(ErrorInfo {
+                    code: ErrorCode::BadRequest,
+                    message: "a push token is APNs' device token as hex".into(),
+                });
+            }
+            let topic = &registration.topic;
+            if topic.is_empty() || topic.len() > 200 || topic.contains(char::is_whitespace) {
+                return Err(ErrorInfo {
+                    code: ErrorCode::BadRequest,
+                    message: "a push topic is the app's bundle id".into(),
+                });
+            }
+        }
+        let registration = registration.map(|mut registration| {
+            registration.token.make_ascii_lowercase();
+            registration
+        });
+        let mut state = self.lock();
+        let mut users = state.users.clone();
+        if !users
+            .devices
+            .iter()
+            .any(|device| &device.device_id == device_id)
+        {
+            return Err(forbidden("this device is not paired with the hub"));
+        }
+        for device in &mut users.devices {
+            if &device.device_id == device_id {
+                device.push.clone_from(&registration);
+            } else if let (Some(theirs), Some(ours)) = (&device.push, &registration)
+                && theirs.token == ours.token
+            {
+                device.push = None;
+            }
+        }
+        if users.devices == state.users.devices {
+            return Ok(());
+        }
+        self.save(&users).map_err(|err| ErrorInfo {
+            code: ErrorCode::Internal,
+            message: format!("{err:#}"),
+        })?;
+        state.users = users;
+        Ok(())
+    }
+
+    /// Every client device's push registration, with the device.
+    pub fn push_registrations(&self) -> Vec<(DeviceId, herder_protocol::PushRegistration)> {
+        let state = self.lock();
+        state
+            .users
+            .devices
+            .iter()
+            .filter(|device| device.role == DeviceRole::Client)
+            .filter_map(|device| Some((device.device_id.clone(), device.push.clone()?)))
+            .collect()
+    }
+
+    /// Drops device `device_id`'s push registration if it still has `token`: APNs said the
+    /// token is no longer valid.
+    pub fn drop_push_token(&self, device_id: &DeviceId, token: &str) -> Result<()> {
+        let mut state = self.lock();
+        let mut users = state.users.clone();
+        let Some(device) = users.devices.iter_mut().find(|device| {
+            &device.device_id == device_id
+                && device.push.as_ref().is_some_and(|push| push.token == token)
+        }) else {
+            return Ok(());
+        };
+        device.push = None;
+        self.save(&users)?;
         state.users = users;
         Ok(())
     }
@@ -1738,6 +1831,7 @@ fn new_device(user_id: &UserId, fingerprint: &str, client: &str) -> Device {
         role: DeviceRole::Client,
         last_seen: Some(now),
         wireguard: None,
+        push: None,
     }
 }
 
@@ -1981,6 +2075,68 @@ mod tests {
             &CancellationToken::new(),
         );
         assert_eq!(refused.unwrap_err().code, ErrorCode::Forbidden);
+    }
+
+    #[test]
+    fn a_push_registration_goes_with_its_device() {
+        use herder_protocol::{PushEnvironment, PushRegistration};
+        let (tmp, auth) = open();
+        let a = auth.legacy_user("alice", Role::Owner, "fp-a");
+        let b = auth.legacy_user("alice", Role::Owner, "fp-b");
+        let registration = |token: &str| PushRegistration {
+            token: token.into(),
+            environment: PushEnvironment::Production,
+            topic: "sh.herder.Herder".into(),
+        };
+        // Kept as lowercase hex; anything else is refused.
+        auth.set_push(&a.device_id, Some(registration("ABCD01")))
+            .unwrap();
+        for bad in [registration(""), registration("not-hex")] {
+            let err = auth.set_push(&b.device_id, Some(bad)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::BadRequest);
+        }
+        let no_topic = PushRegistration {
+            topic: String::new(),
+            ..registration("ab")
+        };
+        assert_eq!(
+            auth.set_push(&b.device_id, Some(no_topic))
+                .unwrap_err()
+                .code,
+            ErrorCode::BadRequest
+        );
+        assert_eq!(
+            auth.push_registrations(),
+            vec![(a.device_id.clone(), registration("abcd01"))]
+        );
+        // A token belongs to one device: registered by another, it leaves the first.
+        auth.set_push(&b.device_id, Some(registration("abcd01")))
+            .unwrap();
+        assert_eq!(
+            auth.push_registrations(),
+            vec![(b.device_id.clone(), registration("abcd01"))]
+        );
+        // A stale token is dropped only while the device still has it.
+        auth.set_push(&a.device_id, Some(registration("ef")))
+            .unwrap();
+        auth.drop_push_token(&a.device_id, "abcd01").unwrap();
+        assert_eq!(auth.push_registrations().len(), 2);
+        auth.drop_push_token(&a.device_id, "ef").unwrap();
+        assert_eq!(auth.push_registrations().len(), 1);
+        // Kept across a restart; unregistering or revoking the device drops it.
+        drop(auth);
+        let auth = Auth::open(tmp.path()).unwrap();
+        assert_eq!(auth.push_registrations().len(), 1);
+        auth.set_push(&a.device_id, Some(registration("ef")))
+            .unwrap();
+        auth.set_push(&a.device_id, None).unwrap();
+        assert!(auth.revoke(&b.device_id).unwrap());
+        assert!(auth.push_registrations().is_empty());
+        let unknown = DeviceId::new("gone");
+        assert_eq!(
+            auth.set_push(&unknown, None).unwrap_err().code,
+            ErrorCode::Forbidden
+        );
     }
 
     #[test]

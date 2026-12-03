@@ -1163,7 +1163,9 @@ impl SessionManager {
             | CommandBody::SetRemoteAccess { .. }
             | CommandBody::EnrollWireGuard { .. }
             | CommandBody::UnenrollWireGuard
-            | CommandBody::GetRelayToken => {
+            | CommandBody::GetRelayToken
+            | CommandBody::RegisterPush { .. }
+            | CommandBody::UnregisterPush => {
                 return Err(error(
                     ErrorCode::Unsupported,
                     "this machine is not a hub: herder's WireGuard and the Cloudflare relay \

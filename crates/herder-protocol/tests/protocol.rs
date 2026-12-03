@@ -891,6 +891,21 @@ fn client_fixtures() -> Vec<ClientMessage> {
         }),
         command(CommandBody::UnenrollWireGuard),
         command(CommandBody::GetRelayToken),
+        command(CommandBody::RegisterPush {
+            registration: herder_protocol::PushRegistration {
+                token: "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90".into(),
+                environment: herder_protocol::PushEnvironment::Production,
+                topic: "sh.herder.Herder".into(),
+            },
+        }),
+        command(CommandBody::RegisterPush {
+            registration: herder_protocol::PushRegistration {
+                token: "0f1e2d3c".into(),
+                environment: herder_protocol::PushEnvironment::Sandbox,
+                topic: "sh.herder.Herder".into(),
+            },
+        }),
+        command(CommandBody::UnregisterPush),
     ];
     for mode in [
         PermissionMode::ReadOnly,

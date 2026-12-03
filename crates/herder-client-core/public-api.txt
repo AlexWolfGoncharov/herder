@@ -217,6 +217,13 @@ impl Client {
 }
 
 impl Client {
+    pub async fn set_push(
+        &self,
+        registration: Option<PushRegistration>,
+    ) -> Result<(), Error> {}
+}
+
+impl Client {
     pub async fn set_hub_wireguard(
         &self,
         host_id: HostId,

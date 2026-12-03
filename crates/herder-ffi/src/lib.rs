@@ -30,7 +30,8 @@ use herder_client_core::{
 };
 use herder_protocol::{
     AccountId, AwsProfile, CommandBody, CommandResult, ErrorInfo, HostId, PasskeyAssertion,
-    PasskeyChallenge, PasskeyCreation, SessionId, SignIn, SignInRefusal, TerminalId,
+    PasskeyChallenge, PasskeyCreation, PushRegistration, SessionId, SignIn, SignInRefusal,
+    TerminalId,
 };
 use tokio::runtime::{Handle, Runtime};
 use tokio_util::task::AbortOnDropHandle;
@@ -530,6 +531,20 @@ impl Client {
         call(&self.handle, async move {
             client.set_hub_wireguard(host_id, enabled).await
         })
+        .await
+    }
+
+    /// Has every hub this device is signed in to push its notifications to `registration`,
+    /// or stop with `None`; kept in memory only, so set it on every launch.
+    pub async fn set_push(
+        &self,
+        registration: Option<PushRegistration>,
+    ) -> Result<(), HerderError> {
+        let client = self.inner.clone();
+        call(
+            &self.handle,
+            async move { client.set_push(registration).await },
+        )
         .await
     }
 

@@ -2115,6 +2115,14 @@ async fn only_owners_set_how_a_hub_is_reached_from_outside() {
         },
         CommandBody::UnenrollWireGuard,
         CommandBody::GetRelayToken,
+        CommandBody::RegisterPush {
+            registration: herder_protocol::PushRegistration {
+                token: "a1b2c3".into(),
+                environment: herder_protocol::PushEnvironment::Production,
+                topic: "sh.herder.Herder".into(),
+            },
+        },
+        CommandBody::UnregisterPush,
     ]
     .into_iter()
     .enumerate()
