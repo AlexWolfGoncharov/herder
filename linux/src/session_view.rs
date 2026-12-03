@@ -31,8 +31,13 @@ use herder_protocol::{
     Timestamp,
 };
 
+use crate::checkpoints::CheckpointRail;
+use crate::failures::{Asked, Situation};
+use crate::find::FindBar;
 use crate::images::{self, Attached, Gallery, Thumb};
+use crate::inspector::Inspector;
 use crate::lists::SessionKey;
+use crate::queue::QueueTray;
 use crate::session::{
     PendingApproval, PendingQuestion, Session, duration, first_line, mode_description, mode_name,
     reason_text,
@@ -87,6 +92,15 @@ pub struct SessionView {
     request: gtk::Box,
     read_only: gtk::Label,
     composer: Composer,
+    /// Find in the transcript, over it.
+    find: FindBar,
+    /// The user's messages, down the transcript's leading edge.
+    checkpoints: CheckpointRail,
+    /// What happened, turn by turn, and the numbers, beside the transcript.
+    inspector: Inspector,
+    inspector_pane: adw::OverlaySplitView,
+    /// The messages queued on the machine, over the composer.
+    queue: QueueTray,
     state: Rc<RefCell<State>>,
     follow: Rc<Cell<bool>>,
 }
@@ -151,6 +165,10 @@ struct State {
     opener: Option<Rc<dyn Fn(SessionKey)>>,
     /// Whether `session` is only the latest events, the earlier ones on their way.
     latest: bool,
+    /// Its machine's sessions, for its children's states.
+    heads: Vec<herder_protocol::SessionHead>,
+    /// Where it stands, for a failure's card.
+    situation: Situation,
 }
 
 impl SessionView {
@@ -159,6 +177,7 @@ impl SessionView {
         let status = gtk::Label::new(None);
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         let menu = gio::Menu::new();
+        menu.append(Some("Find in Transcript"), Some("session.find"));
         menu.append(Some("Link Pull Request…"), Some("session.link-pr"));
         header.pack_end(
             &gtk::MenuButton::builder()
@@ -234,6 +253,17 @@ impl SessionView {
                 expanded: Rc::default(),
                 full: Rc::default(),
                 drawn_prs: None,
+                heads: Vec::new(),
+                situation: Situation {
+                    status: SessionStatus::Unknown,
+                    retry_at: None,
+                    accounts: Vec::new(),
+                    machine: String::new(),
+                    provider: None,
+                    account_id: None,
+                    dismissed: HashSet::new(),
+                    waiting: HashSet::new(),
+                },
                 latest: false,
                 pending: Vec::new(),
                 attached: Vec::new(),
@@ -281,11 +311,45 @@ impl SessionView {
         bottom.add_named(&read_only, Some("read-only"));
         let bottom_column = vbox(0);
         bottom_column.add_css_class("bottom");
+        let queue = QueueTray::new();
         bottom_column.append(&status_line);
+        bottom_column.append(queue.widget());
         bottom_column.append(&bottom);
 
         let body = vbox(0);
-        body.append(&scroller);
+        let blocks_of = Rc::clone(&state);
+        let find = FindBar::new(
+            Rc::new(move || {
+                blocks_of
+                    .borrow()
+                    .drawn
+                    .iter()
+                    .filter_map(|(_, widget)| widget.clone())
+                    .collect()
+            }),
+            &scroller,
+        );
+        let over = gtk::Overlay::builder()
+            .child(&scroller)
+            .vexpand(true)
+            .build();
+        over.add_overlay(find.widget());
+        let marks_of = Rc::clone(&state);
+        let checkpoints = CheckpointRail::new(
+            Rc::new(move || {
+                let state = marks_of.borrow();
+                crate::checkpoints::checkpoints(&state.session.entries)
+                    .into_iter()
+                    .filter_map(|checkpoint| {
+                        let widget = state.drawn.get(checkpoint.entry)?.1.clone()?;
+                        Some((checkpoint, widget))
+                    })
+                    .collect()
+            }),
+            &scroller,
+        );
+        over.add_overlay(checkpoints.widget());
+        body.append(&over);
         body.append(
             &adw::Clamp::builder()
                 .maximum_size(860)
@@ -294,7 +358,27 @@ impl SessionView {
                 .build(),
         );
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&body));
+        let inspector = Inspector::new();
+        let inspector_pane = adw::OverlaySplitView::builder()
+            .sidebar_position(gtk::PackType::End)
+            .sidebar(inspector.widget())
+            .content(&body)
+            .show_sidebar(false)
+            // Over the transcript, which keeps its width.
+            .collapsed(true)
+            .min_sidebar_width(280.0)
+            .max_sidebar_width(340.0)
+            .build();
+        toasts.set_child(Some(&inspector_pane));
+        let inspect = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-right-symbolic")
+            .tooltip_text("Inspector")
+            .build();
+        inspect
+            .bind_property("active", &inspector_pane, "show-sidebar")
+            .sync_create()
+            .build();
+        header.pack_end(&inspect);
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
         view.add_top_bar(
@@ -331,9 +415,17 @@ impl SessionView {
             request,
             read_only,
             composer,
+            find,
+            checkpoints,
+            inspector,
+            inspector_pane,
+            queue,
             state,
             follow: Rc::new(Cell::new(true)),
         };
+        let toaster = this.clone();
+        this.queue
+            .set_refused(Rc::new(move |message| toaster.toast(&message)));
         this.wire();
         this
     }
@@ -349,6 +441,7 @@ impl SessionView {
 
     /// Where commands go.
     pub fn set_sender(&self, sender: Sender) {
+        self.queue.set_sender(Rc::clone(&sender));
         self.state.borrow_mut().sender = Some(sender);
     }
 
@@ -396,6 +489,8 @@ impl SessionView {
                 state.expanded.borrow_mut().clear();
                 state.full.borrow_mut().clear();
                 state.drawn_prs = None;
+                state.situation.dismissed.clear();
+                state.situation.waiting.clear();
                 state.gallery.clear();
                 while let Some(child) = self.transcript.first_child() {
                     self.transcript.remove(&child);
@@ -407,6 +502,13 @@ impl SessionView {
                 .iter()
                 .find(|head| head.session_id == key.session_id);
             state.status = head.map_or(session.status, |head| head.status);
+            state.heads.clone_from(&machine.sessions);
+            state.situation.status = state.status;
+            state.situation.retry_at = session.retry_at;
+            state.situation.accounts.clone_from(&machine.accounts);
+            state.situation.machine.clone_from(&machine.name);
+            state.situation.provider.clone_from(&session.provider);
+            state.situation.account_id.clone_from(&session.account_id);
             state.read_only = if !machine.hosts.is_empty() {
                 Some(
                     "A hub's sessions are read-only here: open the session from its own machine to drive it.",
@@ -436,7 +538,12 @@ impl SessionView {
             }
             state.session = session.clone();
         }
+        let running = self.state.borrow().session.running();
+        self.queue.show(key, machine, running);
         self.redraw_transcript();
+        self.find.search();
+        self.checkpoints.refresh();
+        self.redraw_inspector();
         self.redraw_streaming();
         self.redraw_bottom();
         self.redraw_chrome();
@@ -451,14 +558,111 @@ impl SessionView {
         }
     }
 
-    fn context<'a>(state: &'a State, opener: &'a Rc<dyn Fn(SessionId)>) -> Context<'a> {
+    fn context<'a>(
+        state: &'a State,
+        opener: &'a Rc<dyn Fn(SessionId)>,
+        ask_failure: &'a Rc<dyn Fn(usize, Asked)>,
+    ) -> Context<'a> {
         Context {
             session: &state.session,
             expanded: &state.expanded,
             full: &state.full,
             open_child: opener,
             gallery: &state.gallery,
+            heads: &state.heads,
+            situation: &state.situation,
+            ask_failure,
         }
+    }
+
+    /// What a failure's card asks: to close it, wait for the limit's reset, continue on
+    /// another account, or send its prompt again.
+    fn failure_asker(&self) -> Rc<dyn Fn(usize, Asked)> {
+        let view = self.clone();
+        Rc::new(move |at, asked| {
+            let view = view.clone();
+            // After the click: the card it came from is redrawn.
+            glib::idle_add_local_once(move || view.answer_failure(at, asked));
+        })
+    }
+
+    fn answer_failure(&self, at: usize, asked: Asked) {
+        match asked {
+            Asked::Close => {
+                self.state.borrow_mut().situation.dismissed.insert(at);
+            }
+            Asked::Wait => {
+                self.state.borrow_mut().situation.waiting.insert(at);
+            }
+            Asked::Retry(prompt) => self.resend(prompt),
+            Asked::ContinueOn(account_id, resend) => {
+                let account = self
+                    .state
+                    .borrow()
+                    .accounts
+                    .iter()
+                    .find(|a| a.account_id == account_id)
+                    .cloned();
+                let sender = self.state.borrow().sender.clone();
+                let (Some(account), Some(key), Some(sender)) = (account, self.key(), sender) else {
+                    return;
+                };
+                let same = self.state.borrow().session.provider.as_ref() == Some(&account.provider);
+                let switch = if same {
+                    CommandBody::SwitchAccount {
+                        session_id: key.session_id.clone(),
+                        account_id,
+                    }
+                } else {
+                    CommandBody::SwitchProvider {
+                        session_id: key.session_id.clone(),
+                        account_id,
+                        model: None,
+                    }
+                };
+                let view = self.clone();
+                glib::spawn_future_local(async move {
+                    match sender(key.host_id, switch).await {
+                        Ok(_) => {
+                            if let Some(prompt) = resend {
+                                view.resend(prompt);
+                            }
+                        }
+                        Err(message) => view.toast(&message),
+                    }
+                });
+            }
+        }
+        self.redraw_transcript();
+    }
+
+    /// Redraws the inspector, while it shows.
+    fn redraw_inspector(&self) {
+        if !self.inspector_pane.shows_sidebar() {
+            return;
+        }
+        let state = self.state.borrow();
+        self.inspector.show(
+            &state.session,
+            &state.machine_name,
+            state_mark(state.status, &state.session).1,
+        );
+    }
+
+    /// Sends `prompt` again, as the composer sends one.
+    fn resend(&self, prompt: String) {
+        let Some(key) = self.key() else { return };
+        self.state
+            .borrow_mut()
+            .pending
+            .push((prompt.clone(), Vec::new()));
+        self.redraw_streaming();
+        self.send(CommandBody::SendPrompt {
+            session_id: key.session_id,
+            text: prompt,
+            images: Vec::new(),
+            files: Vec::new(),
+        });
     }
 
     fn child_opener(&self) -> Rc<dyn Fn(SessionId)> {
@@ -486,10 +690,16 @@ impl SessionView {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let mut drawn = std::mem::take(&mut state.drawn);
-        let cx = Self::context(state, &opener);
+        let asker = self.failure_asker();
+        let cx = Self::context(state, &opener, &asker);
         let mut previous: Option<gtk::Widget> = None;
         for (at, entry) in cx.session.entries.iter().enumerate() {
-            let signature = transcript::signature(cx.session, entry);
+            let signature = format!(
+                "{}{}{}",
+                transcript::signature(cx.session, entry),
+                crate::children::signature(&cx.session.entries, at, cx.heads),
+                failure_signature(&cx, at),
+            );
             if let Some((known, widget)) = drawn.get(at)
                 && *known == signature
             {
@@ -524,14 +734,17 @@ impl SessionView {
         }
         let opener = self.child_opener();
         let state = self.state.borrow();
-        let cx = Self::context(&state, &opener);
+        let asker = self.failure_asker();
+        let cx = Self::context(&state, &opener, &asker);
         for item in &cx.session.streaming {
             if let Some(widget) = transcript::item(&cx, item, true) {
                 self.streaming.append(&widget);
             }
         }
         let running = state.session.running();
-        for (prompt, attached) in &state.pending {
+        // A prompt the machine queued shows in the tray instead.
+        let queued = self.queue.texts();
+        for (prompt, attached) in state.pending.iter().filter(|(p, _)| !queued.contains(p)) {
             let badge = if running { "QUEUED" } else { "SENDING" };
             let images = (!attached.is_empty()).then(|| {
                 let row = images::images_row();
@@ -1461,6 +1674,35 @@ impl SessionView {
         let view = self.clone();
         link.connect_activate(move |_, _| view.link_pr());
         self.actions.add_action(&link);
+        let view = self.clone();
+        self.inspector_pane
+            .connect_show_sidebar_notify(move |_| view.redraw_inspector());
+        let find = gio::SimpleAction::new("find", None);
+        let bar = self.find.clone();
+        find.connect_activate(move |_, _| bar.open());
+        self.actions.add_action(&find);
+        // Ctrl+F finds, Ctrl+G and Shift+Ctrl+G step through the matches.
+        let keys = gtk::ShortcutController::new();
+        keys.set_scope(gtk::ShortcutScope::Managed);
+        let bar = self.find.clone();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("<Control>f"),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                bar.open();
+                glib::Propagation::Stop
+            })),
+        ));
+        for (trigger, by) in [("<Control>g", 1), ("<Shift><Control>g", -1)] {
+            let bar = self.find.clone();
+            keys.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string(trigger),
+                Some(gtk::CallbackAction::new(move |_, _| {
+                    bar.step(by);
+                    glib::Propagation::Stop
+                })),
+            ));
+        }
+        self.page.add_controller(keys);
 
         let c = &self.composer;
         // Enter sends, Shift+Enter (or Ctrl+J) adds a line.
@@ -1705,6 +1947,57 @@ impl SessionView {
     pub fn submit(&self, text: &str) {
         self.composer.text.buffer().set_text(text);
         self.send_prompt();
+    }
+
+    /// The transcript's widget with the style class `class`.
+    #[cfg(test)]
+    pub fn transcript_widget(&self, class: &str) -> Option<gtk::Widget> {
+        let mut boxes: Vec<gtk::Box> = Vec::new();
+        crate::window::find_all_for_test(self.transcript.upcast_ref(), &mut boxes);
+        boxes
+            .into_iter()
+            .find(|b| b.has_css_class(class))
+            .map(|b| b.upcast())
+    }
+
+    #[cfg(test)]
+    pub fn queue_tray(&self) -> &QueueTray {
+        &self.queue
+    }
+
+    #[cfg(test)]
+    pub fn find_bar(&self) -> &FindBar {
+        &self.find
+    }
+
+    #[cfg(test)]
+    pub fn checkpoint_rail(&self) -> &CheckpointRail {
+        &self.checkpoints
+    }
+
+    /// Opens the inspector, as its button does.
+    #[cfg(test)]
+    pub fn open_inspector(&self) -> &Inspector {
+        self.inspector_pane.set_show_sidebar(true);
+        &self.inspector
+    }
+
+    /// Activates the session's action `name`, as its menu item does.
+    #[cfg(test)]
+    pub fn activate(&self, name: &str) {
+        self.actions.activate_action(name, None);
+    }
+
+    /// Clicks the button labelled `label` in the transcript.
+    #[cfg(test)]
+    pub fn click_in_transcript(&self, label: &str) {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(self.transcript.upcast_ref(), &mut buttons);
+        buttons
+            .into_iter()
+            .find(|b| b.label().as_deref() == Some(label))
+            .expect("the button")
+            .emit_clicked();
     }
 
     #[cfg(test)]
@@ -2311,4 +2604,32 @@ fn question_text(text: &str) -> gtk::ScrolledWindow {
         adjustment.set_value(adjustment.upper() - adjustment.page_size());
     });
     scroll
+}
+
+/// What a failure's drawing depends on beyond its entry: whether it stands, repeats or was
+/// closed, and where the session stands.
+fn failure_signature(cx: &Context, at: usize) -> String {
+    if !matches!(
+        cx.session.entries.get(at),
+        Some(crate::session::Entry::TurnFailed { .. })
+    ) {
+        return String::new();
+    }
+    let situation = cx.situation;
+    format!(
+        "{:?} {} {:?} {:?} {:?} {:?}",
+        crate::failures::failure(&cx.session.entries, at, situation.dismissed.contains(&at)),
+        situation.waiting.contains(&at),
+        situation.status,
+        situation.retry_at,
+        situation.account_id,
+        situation
+            .accounts
+            .iter()
+            .map(|a| (
+                &a.account_id,
+                a.usage.iter().map(|w| w.used_percent).fold(0.0, f64::max)
+            ))
+            .collect::<Vec<_>>(),
+    )
 }

@@ -2500,3 +2500,174 @@ fn allowing_a_store_secret_puts_the_machines_value_on_the_hub() {
             .any(|(_, c)| matches!(c, CommandBody::AnswerApproval { .. }))
     );
 }
+
+/// A prompt queued on the machine: `by` a user, or another agent's message.
+fn queued(id: &str, text: &str, by: &str, agent: bool) -> herder_protocol::QueuedPrompt {
+    serde_json::from_value(serde_json::json!({
+        "prompt_id": id,
+        "text": text,
+        "images": if id == "q1" { 2 } else { 0 },
+        "files": 0,
+        "by": by,
+        "agent_message": agent.then(|| serde_json::json!({
+            "sender_session_id": "s-docs", "message_id": "m1", "hop_count": 1,
+            "permission_ceiling": "ask",
+        })),
+    }))
+    .expect("a queued prompt")
+}
+
+#[gtk::test]
+fn the_queue_shows_over_the_composer_and_sends_merges_and_moves_its_messages() {
+    let (window, sent) = open("chat");
+    let (status, _) = moment("chat");
+    let mut fleet = machines(status);
+    fleet[0].sessions[0].queue = vec![
+        queued("q1", "Then add a metrics endpoint", "dev", false),
+        queued("q2", "The docs say the port is 8080", "agent", true),
+        queued("q3", "And update the changelog", "dev", false),
+    ];
+    window.show_machines(&fleet);
+    let tray = window.session_view().queue_tray();
+    let shown = tray.shown().expect("the tray");
+    for wanted in [
+        "Queued · runs when this turn ends",
+        "Merge into one",
+        "Then add a metrics endpoint",
+        "2",
+        // The agent that sent it, by its session's title.
+        "Title of s-docs",
+        "The docs say the port is 8080",
+    ] {
+        assert!(has(&shown, wanted), "{wanted} in {shown:?}");
+    }
+    tray.act("send-now", 1);
+    tray.act("up", 2);
+    tray.click_merge();
+    until("the commands", || sent.borrow().len() >= 3);
+    let sent = sent.borrow();
+    let ids = |list: &[herder_protocol::PromptId]| {
+        list.iter()
+            .map(|id| id.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(sent.iter().any(|c| matches!(
+        c,
+        CommandBody::SendQueuedNow { prompt_id, .. } if prompt_id.as_str() == "q2"
+    )));
+    assert!(sent.iter().any(|c| matches!(
+        c,
+        CommandBody::MoveQueued { prompt_id, before: Some(before), .. }
+            if prompt_id.as_str() == "q3" && before.as_str() == "q2"
+    )));
+    assert!(sent.iter().any(|c| matches!(
+        c,
+        CommandBody::MergeQueued { prompt_ids, .. } if ids(prompt_ids) == ["q1", "q3"]
+    )));
+}
+
+#[gtk::test]
+fn find_steps_through_the_blocks_that_match_from_the_newest() {
+    let (window, _) = open("chat");
+    let view = window.session_view();
+    view.activate("find");
+    let find = view.find_bar();
+    find.type_query("router");
+    let first = find.current().expect("a match");
+    assert!(find.position().ends_with("of 2"), "{}", find.position());
+    assert!(find.position().starts_with("2 "), "{}", find.position());
+    find.step(-1);
+    assert!(find.current() < Some(first));
+    assert!(find.position().starts_with("1 "), "{}", find.position());
+    find.type_query("no such words");
+    assert_eq!(find.position(), "No matches");
+    assert_eq!(find.current(), None);
+}
+
+#[gtk::test]
+fn the_rail_marks_each_message_and_shows_it_with_the_start_of_its_reply() {
+    let (window, _) = open("switched");
+    let rail = window.session_view().checkpoint_rail();
+    let prompts = rail.prompts();
+    assert_eq!(
+        prompts.first().map(String::as_str),
+        Some("Add a health endpoint and test it.")
+    );
+    let card = rail.hover_at(0);
+    assert_eq!(card[0], "Add a health endpoint and test it.");
+    assert_eq!(card.len(), 2, "{card:?}");
+}
+
+#[gtk::test]
+fn spawned_children_are_one_card_with_their_states() {
+    let (window, _) = open("chat");
+    let texts = window.session_view().transcript_texts();
+    for wanted in [
+        "Spawned 1 agent",
+        "1 running",
+        "Title of s-tests",
+        "Running",
+        "write the tests",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+}
+
+#[gtk::test]
+fn a_usage_limit_is_a_card_offering_a_retry_and_another_account_until_closed() {
+    let (window, sent) = open("failed");
+    let view = window.session_view();
+    let texts = view.transcript_texts();
+    for wanted in [
+        "Claude usage limit reached on the Claude (work) account",
+        "It resets 5:20pm (Europe/Vilnius).",
+        "Retry",
+        "Continue on Claude (personal) account",
+        "Details",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    view.click_in_transcript("Retry");
+    until("the retry", || {
+        sent.borrow().iter().any(|c| matches!(
+            c,
+            CommandBody::SendPrompt { text, .. } if text == "Good. Now document the endpoint in the README."
+        ))
+    });
+    view.click_in_transcript("Continue on Claude (personal) account");
+    until("the switch", || {
+        sent.borrow().iter().any(|c| {
+            matches!(
+                c,
+                CommandBody::SwitchAccount { account_id, .. } if account_id.as_str() == "claude-alt"
+            )
+        })
+    });
+}
+
+#[gtk::test]
+fn the_inspector_lists_each_turns_moments_and_the_sessions_numbers() {
+    let (window, _) = open("failed");
+    let inspector = window.session_view().open_inspector();
+    let events = inspector.event_texts();
+    for wanted in [
+        "2 turns",
+        "TURN 2",
+        "Good. Now document the endpoint in the README.",
+        "Failed · usage limit reached · resets 5:20pm (Europe/Vilnius)",
+        "TURN 1",
+        "Add a health endpoint and test it.",
+    ] {
+        assert!(has(&events, wanted), "{wanted} in {events:?}");
+    }
+    let stats = inspector.stat_texts();
+    for wanted in [
+        "Turns",
+        "Prompts",
+        "1 done · 0 stopped · 1 failed",
+        "Machine",
+        "box",
+    ] {
+        assert!(has(&stats, wanted), "{wanted} in {stats:?}");
+    }
+}

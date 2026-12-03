@@ -170,37 +170,37 @@ linux = "linux/src/prs.rs:row"
 id = "queue-tray"
 name = "Queued messages"
 apple = "QueueTray"
-linux = { todo = "P26.42" }
+linux = "linux/src/queue.rs:QueueTray"
 
 [[screen]]
 id = "checkpoints"
 name = "Checkpoint rail"
 apple = "CheckpointRail"
-linux = { todo = "P26.42" }
+linux = "linux/src/checkpoints.rs:CheckpointRail"
 
 [[screen]]
 id = "find"
 name = "Find in the transcript"
 apple = "FindBar"
-linux = { todo = "P26.42" }
+linux = "linux/src/find.rs:FindBar"
 
 [[screen]]
 id = "inspector"
 name = "Session inspector"
 apple = "SessionInspector"
-linux = { todo = "P26.42" }
+linux = "linux/src/inspector.rs:Inspector"
 
 [[screen]]
 id = "children-card"
 name = "Child sessions card"
 apple = "ChildrenCard"
-linux = { todo = "P26.42" }
+linux = "linux/src/children.rs:card"
 
 [[screen]]
 id = "failure-card"
 name = "Failure card"
 apple = "FailureCardView"
-linux = { todo = "P26.42" }
+linux = "linux/src/failures.rs:card"
 
 [[screen]]
 id = "artifacts"

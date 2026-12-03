@@ -27,12 +27,22 @@
 mod app;
 #[cfg(target_os = "linux")]
 mod bots;
+#[cfg(target_os = "linux")]
+mod checkpoints;
+#[cfg(target_os = "linux")]
+mod children;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e;
+#[cfg(target_os = "linux")]
+mod failures;
+#[cfg(target_os = "linux")]
+mod find;
 #[cfg(target_os = "linux")]
 mod hub;
 #[cfg(target_os = "linux")]
 mod images;
+#[cfg(target_os = "linux")]
+mod inspector;
 #[cfg(target_os = "linux")]
 mod integrations;
 #[cfg(target_os = "linux")]
@@ -51,6 +61,8 @@ mod new_session;
 mod project_settings;
 #[cfg(target_os = "linux")]
 mod prs;
+#[cfg(target_os = "linux")]
+mod queue;
 #[cfg(target_os = "linux")]
 mod remote;
 #[cfg(target_os = "linux")]
