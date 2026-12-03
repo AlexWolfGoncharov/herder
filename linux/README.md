@@ -25,6 +25,12 @@ Under 1000 sp the sidebar slides over; under 680 sp the list and the session tak
 `herder-gtk --demo` opens the demo fleet the Mac app offers (`apple/scripts/record-demo.sh`),
 with no profile and no connection.
 
+## Install
+
+herder's package repos install it with herder itself (the root README's install section,
+`packaging/repo/README.md`); then open herder from the launcher or run `herder-gtk`. The
+`herder` AUR package (`packaging/aur/README.md`) has the same files.
+
 ## Build
 
 It is a member of the root workspace, built only on Linux (elsewhere the binary just says
