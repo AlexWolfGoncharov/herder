@@ -452,27 +452,33 @@ fn out_dir(todo: &str) -> PathBuf {
     dir
 }
 
-/// The window over the demo fleet, as `herder-gtk --demo` opens it: the Board, a session
-/// waiting on an approval, a running task tree, and the machines.
-#[gtk::test]
-#[ignore = "writes the PR's screenshots; needs a display"]
-fn screenshots() {
+/// The window over the demo fleet, as `herder-gtk --demo` opens it, laid out and drawn.
+fn demo_window(client: &herder_client_core::Client) -> MainWindow {
     adw::init().expect("libadwaita initializes");
     crate::theme::load();
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(false);
     }
-    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
-    let _runtime = runtime.enter();
-    let client = crate::app::open_demo().expect("the demo opens");
-    let dir = out_dir("p8-8");
     let window = MainWindow::new(None);
-    crate::app::wire(&window, &client);
+    crate::app::wire(&window, client);
     window.present();
     window.set_size(1440, 900);
     settle(Duration::from_millis(2500));
     window.flush();
     settle(Duration::from_millis(500));
+    window
+}
+
+/// The window over the demo fleet, as `herder-gtk --demo` opens it: the Board, a session
+/// waiting on an approval, a running task tree, and the machines.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn screenshots() {
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("p8-8");
+    let window = demo_window(&client);
     capture(&window.root(), &dir.join("board.png"));
 
     let machines = client.machines();
@@ -502,7 +508,7 @@ fn screenshots() {
         settle(Duration::from_millis(400));
         capture(&window.root(), &dir.join(format!("session-{name}.png")));
     }
-    window.pick_for_test(crate::lists::Section::Machines);
+    window.pick_for_test(crate::lists::Section::Hub);
     settle(Duration::from_millis(600));
     capture(&window.root(), &dir.join("machines.png"));
     window.pick_for_test(crate::lists::Section::Board);
@@ -515,4 +521,49 @@ fn screenshots() {
     window.show_list();
     settle(Duration::from_millis(800));
     capture(&window.root(), &dir.join("narrow.png"));
+}
+
+/// Hub over the demo fleet, its hub offering herder's WireGuard, and a machine's page:
+/// `cargo test -p herder-gtk hub_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-hub/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn hub_screenshots() {
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("linux-hub");
+    let window = demo_window(&client);
+    // The demo's hub does not say what it offers: it offers WireGuard here.
+    let demo = client.clone();
+    window.set_sender(std::rc::Rc::new(move |host_id, command| {
+        let client = demo.clone();
+        Box::pin(async move {
+            if command == herder_protocol::CommandBody::GetRemoteAccess {
+                let remote_access = serde_json::from_value(json!({
+                    "settings": { "wireguard": { "port": 51900, "endpoint": "home.example.net:51900" } },
+                    "wireguard": { "endpoint": "home.example.net:51900", "enrolled": true },
+                }))
+                .expect("remote access");
+                return Ok(herder_protocol::CommandResult::RemoteAccess {
+                    remote_access: Box::new(remote_access),
+                });
+            }
+            client
+                .send(host_id, command)
+                .await
+                .map_err(|err| err.to_string())
+        })
+    }));
+    window.pick_for_test(crate::lists::Section::Hub);
+    settle(Duration::from_millis(800));
+    capture(&window.root(), &dir.join("hub.png"));
+    let devbox = client
+        .machines()
+        .into_iter()
+        .find(|machine| machine.name == "devbox")
+        .expect("the demo's devbox");
+    window.open_machine(&devbox.host_id);
+    settle(Duration::from_millis(800));
+    capture(&window.root(), &dir.join("machine.png"));
 }

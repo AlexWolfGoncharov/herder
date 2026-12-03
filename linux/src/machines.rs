@@ -1,6 +1,6 @@
-//! The machines page, as the Mac app's Setup lists them: each machine with its connection,
-//! its address, what runs on it and its herder, and what to do with it (reconnect, rename,
-//! forget); a hub's hosts under it. **Add a Machine** signs this device in to the machines
+//! A machine's page, as Hub opens it: its connection, its address, what runs on it and its
+//! herder, and what to do with it (reconnect, rename, forget); a hub's hosts under it. **Add a
+//! Machine** signs this device in to the machines
 //! of a `herder://fleet` link an app of yours shares, or to one machine by its address and
 //! fingerprint, as `herder login` does: an app of yours approves this device with its passkey.
 //! Each card lists the machine's provider accounts; an owner removes one there, unless the
@@ -17,7 +17,7 @@ use herder_protocol::{Account, AccountId, HostId, Role, SessionStatus};
 
 use crate::lists;
 
-/// What the machines page does to the profile; the app's client, a fake in tests.
+/// What Hub and the machines' pages do to the profile; the app's client, a fake in tests.
 pub trait MachineOps {
     /// Connects to the machine again now.
     fn reconnect(&self, host_id: HostId);
@@ -33,87 +33,39 @@ pub trait MachineOps {
         shown: Box<dyn Fn(String)>,
         done: Box<dyn FnOnce(Result<String, String>)>,
     );
+    /// Turns herder's WireGuard on the hub `host_id` on or off for this device; `done` says
+    /// how it went.
+    fn set_hub_wireguard(
+        &self,
+        host_id: HostId,
+        enabled: bool,
+        done: Box<dyn FnOnce(Result<(), String>)>,
+    );
 }
 
-/// The machines page. Cheap to clone.
-#[derive(Clone)]
-pub struct MachinesPage {
-    root: adw::ToolbarView,
-    status: gtk::Label,
-    list: gtk::Box,
+/// A machine's page and what it does to the profile: its card, and adding a machine.
+/// Cheap to clone.
+#[derive(Clone, Default)]
+pub struct Machines {
     state: Rc<RefCell<State>>,
 }
 
 #[derive(Default)]
 struct State {
-    machines: Vec<Machine>,
     ops: Option<Rc<dyn MachineOps>>,
-    add: Option<Rc<dyn Fn()>>,
     remove_account: Option<RemoveAccount>,
 }
 
 /// Removes an account from a machine; a refusal shows where commands' refusals do.
 pub type RemoveAccount = Rc<dyn Fn(HostId, AccountId)>;
 
-impl MachinesPage {
-    pub fn new() -> Self {
-        let title = gtk::Label::builder().label("Machines").xalign(0.0).build();
-        title.add_css_class("page-title");
-        let status = gtk::Label::builder().xalign(0.0).build();
-        status.add_css_class("meta");
-        let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        titles.set_valign(gtk::Align::Center);
-        titles.append(&title);
-        titles.append(&status);
-        let add = gtk::Button::builder()
-            .child(&{
-                let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                content.append(&gtk::Image::from_icon_name("list-add-symbolic"));
-                content.append(&gtk::Label::new(Some("Add a Machine")));
-                content
-            })
-            .build();
-        add.add_css_class("header-action");
-        let header = adw::HeaderBar::builder().show_title(false).build();
-        header.pack_start(&titles);
-        header.pack_end(&add);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        list.add_css_class("machines-list");
-        let root = adw::ToolbarView::new();
-        root.add_top_bar(&header);
-        root.set_content(Some(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&adw::Clamp::builder().maximum_size(920).child(&list).build())
-                .build(),
-        ));
-        let this = Self {
-            root,
-            status,
-            list,
-            state: Rc::default(),
-        };
-        let page = this.clone();
-        add.connect_clicked(move |_| {
-            let add = page.state.borrow().add.clone();
-            if let Some(add) = add {
-                add();
-            }
-        });
-        this
-    }
-
-    pub fn widget(&self) -> &adw::ToolbarView {
-        &self.root
-    }
-
+impl Machines {
     pub fn set_ops(&self, ops: Rc<dyn MachineOps>) {
         self.state.borrow_mut().ops = Some(ops);
     }
 
-    /// What the header's Add a Machine does.
-    pub fn set_add(&self, add: Rc<dyn Fn()>) {
-        self.state.borrow_mut().add = Some(add);
+    pub fn ops(&self) -> Option<Rc<dyn MachineOps>> {
+        self.state.borrow().ops.clone()
     }
 
     /// What a confirmed Remove Account does.
@@ -121,35 +73,9 @@ impl MachinesPage {
         self.state.borrow_mut().remove_account = Some(remove);
     }
 
-    /// Redraws the machines, when they changed.
-    pub fn show(&self, machines: &[Machine]) {
-        if self.state.borrow().machines == machines {
-            return;
-        }
-        self.state.borrow_mut().machines = machines.to_vec();
-        self.status.set_label(&lists::fleet_status(machines));
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
-        if machines.is_empty() {
-            let empty = gtk::Label::builder()
-                .label(
-                    "No machines yet. Add one that runs herder daemon, from the link a herder \
-                     app of yours shares.",
-                )
-                .wrap(true)
-                .xalign(0.0)
-                .build();
-            empty.add_css_class("meta");
-            self.list.append(&empty);
-            return;
-        }
-        for machine in machines {
-            self.list.append(&self.card(machine));
-        }
-    }
-
-    fn card(&self, machine: &Machine) -> gtk::Box {
+    /// The machine's page: its connection, address, what runs on it and its herder, what to
+    /// do with it, a hub's hosts and the machine's accounts.
+    pub fn card(&self, machine: &Machine) -> gtk::Box {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
         card.add_css_class("machine-card");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);

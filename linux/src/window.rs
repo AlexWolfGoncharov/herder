@@ -1,5 +1,5 @@
 //! The main window, laid out as the Mac app's `DesktopShell`: a sidebar with the Board, the
-//! chats, the machines and the projects, each with its live counts, and the machines' dots at
+//! chats, Hub and the projects, each with its live counts, and the machines' dots at
 //! its foot; a list pane with the section's requests and its tasks by day ([`crate::lists`]);
 //! and the open session ([`crate::session_view`]) beside it. Narrower, the sidebar slides over
 //! and then the list and the session take turns.
@@ -17,8 +17,9 @@ use herder_protocol::{
     SessionStatus, Timestamp,
 };
 
+use crate::hub::HubPage;
 use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Task};
-use crate::machines::{MachineOps, MachinesPage};
+use crate::machines::MachineOps;
 use crate::session::Session;
 use crate::session_view::{Sender, SessionView};
 
@@ -31,7 +32,7 @@ pub struct MainWindow {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     shell: adw::OverlaySplitView,
-    /// `tasks`, the list and the session; or `machines`.
+    /// `tasks`, the list and the session; or `hub`.
     main: gtk::Stack,
     split: adw::NavigationSplitView,
     sections: gtk::ListBox,
@@ -53,7 +54,7 @@ pub struct MainWindow {
     error: adw::StatusPage,
     empty_page: adw::NavigationPage,
     session_view: SessionView,
-    machines_page: MachinesPage,
+    hub: HubPage,
     state: Rc<RefCell<State>>,
 }
 
@@ -106,7 +107,7 @@ impl MainWindow {
         sections.append(&board);
         sections.append(&chats);
         let workspace = nav_list();
-        let (machines_row, machines_badge) = nav_row("network-server-symbolic", "Machines");
+        let (machines_row, machines_badge) = nav_row("network-workgroup-symbolic", "Hub");
         workspace.append(&machines_row);
         let projects = nav_list();
         let footer_dots = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -117,7 +118,7 @@ impl MainWindow {
         footer_content.append(&footer_label);
         let footer = gtk::Button::builder()
             .child(&footer_content)
-            .tooltip_text("Machines")
+            .tooltip_text("Hub")
             .build();
         footer.add_css_class("flat");
         footer.add_css_class("machines-footer");
@@ -258,10 +259,10 @@ impl MainWindow {
             .sidebar_width_fraction(0.34)
             .build();
 
-        let machines_page = MachinesPage::new();
+        let hub = HubPage::new();
         let main = gtk::Stack::new();
         main.add_named(&split, Some("tasks"));
-        main.add_named(machines_page.widget(), Some("machines"));
+        main.add_named(hub.widget(), Some("hub"));
         main.add_css_class("canvas");
 
         let shell = adw::OverlaySplitView::builder()
@@ -328,7 +329,7 @@ impl MainWindow {
             error,
             empty_page,
             session_view,
-            machines_page,
+            hub,
             state: Rc::default(),
         };
 
@@ -344,7 +345,7 @@ impl MainWindow {
         });
         let picked = this.clone();
         this.workspace
-            .connect_row_activated(move |_, _| picked.pick(Section::Machines));
+            .connect_row_activated(move |_, _| picked.pick(Section::Hub));
         let picked = this.clone();
         this.projects.connect_row_activated(move |_, row| {
             let project = usize::try_from(row.index())
@@ -355,7 +356,7 @@ impl MainWindow {
             }
         });
         let picked = this.clone();
-        footer.connect_clicked(move |_| picked.pick(Section::Machines));
+        footer.connect_clicked(move |_| picked.pick(Section::Hub));
         let searched = this.clone();
         this.search
             .connect_search_changed(move |_| searched.show_lists());
@@ -371,20 +372,19 @@ impl MainWindow {
         action.connect_activate(move |_, _| creator.new_session());
         this.window.add_action(&action);
         let remover = this.clone();
-        this.machines_page
+        this.hub
             .set_remove_account(Rc::new(move |host_id, account_id| {
                 remover.send(host_id, CommandBody::RemoveAccount { account_id });
             }));
         let adder = this.clone();
-        this.machines_page.set_add(Rc::new(move || {
-            adder.machines_page.add_machine(&adder.window)
-        }));
+        this.hub
+            .set_add(Rc::new(move || adder.hub.add_machine(&adder.window)));
         let adder = this.clone();
         let add_first = gtk::Button::builder().label("Add a Machine").build();
         add_first.add_css_class("pill");
         add_first.add_css_class("suggested-action");
         add_first.set_halign(gtk::Align::Center);
-        add_first.connect_clicked(move |_| adder.machines_page.add_machine(&adder.window));
+        add_first.connect_clicked(move |_| adder.hub.add_machine(&adder.window));
         this.empty.set_child(Some(&add_first));
         this.pick(Section::Board);
         this
@@ -397,6 +397,7 @@ impl MainWindow {
     /// Where the session view's and the lists' commands go.
     pub fn set_sender(&self, sender: Sender) {
         self.state.borrow_mut().sender = Some(Rc::clone(&sender));
+        self.hub.set_sender(Rc::clone(&sender));
         self.session_view.set_sender(sender);
     }
 
@@ -408,7 +409,7 @@ impl MainWindow {
     /// What adds, renames, reconnects and forgets machines.
     pub fn set_ops(&self, ops: Rc<dyn MachineOps>) {
         self.state.borrow_mut().ops = Some(Rc::clone(&ops));
-        self.machines_page.set_ops(ops);
+        self.hub.set_ops(ops);
     }
 
     /// Sends `command` to `host_id`; a refusal shows as a toast.
@@ -435,12 +436,12 @@ impl MainWindow {
         );
     }
 
-    /// Shows `section` in the list pane, or the machines.
+    /// Shows `section` in the list pane, or Hub.
     fn pick(&self, section: Section) {
         self.state.borrow_mut().section = section.clone();
         self.main
-            .set_visible_child_name(if section == Section::Machines {
-                "machines"
+            .set_visible_child_name(if section == Section::Hub {
+                "hub"
             } else {
                 "tasks"
             });
@@ -463,7 +464,7 @@ impl MainWindow {
         let (section, workspace, project) = match &state.section {
             Section::Board => (Some(0), None, None),
             Section::Chats => (Some(1), None, None),
-            Section::Machines => (None, Some(0), None),
+            Section::Hub => (None, Some(0), None),
             Section::Project(id) => (
                 None,
                 None,
@@ -484,7 +485,7 @@ impl MainWindow {
         self.ask_latest(key);
         if self.main.visible_child_name().as_deref() != Some("tasks") {
             let section = self.state.borrow().section.clone();
-            if section == Section::Machines {
+            if section == Section::Hub {
                 self.state.borrow_mut().section = Section::Board;
                 self.main.set_visible_child_name("tasks");
                 self.mark_sidebar();
@@ -634,7 +635,7 @@ impl MainWindow {
             self.state.borrow_mut().opening = None;
             self.open(&key);
         }
-        self.machines_page.show(machines);
+        self.hub.show(machines);
         self.queue_lists();
     }
 
@@ -698,7 +699,7 @@ impl MainWindow {
         let title = match &section {
             Section::Board => "Board".to_owned(),
             Section::Chats => "Chats".to_owned(),
-            Section::Machines => "Machines".to_owned(),
+            Section::Hub => "Hub".to_owned(),
             Section::Project(id) => lists
                 .projects()
                 .into_iter()
@@ -1503,17 +1504,36 @@ impl MainWindow {
         self.split.content().as_ref() == Some(self.session_view.page())
     }
 
-    /// Every label's text on the machines page, in order.
-    pub fn machines_texts(&self) -> Vec<String> {
+    /// Every label's text on Hub, or the machine's page it shows, in order.
+    pub fn hub_texts(&self) -> Vec<String> {
         let mut texts = Vec::new();
-        collect_labels(self.machines_page.widget().upcast_ref(), &mut texts);
+        if let Some(page) = self.hub.widget().visible_page() {
+            collect_labels(page.upcast_ref(), &mut texts);
+        }
         texts
     }
 
-    /// The machines page's buttons whose tooltip is `tooltip`, in order.
+    /// Opens the machine's page from Hub, as its row does.
+    pub fn open_machine(&self, host_id: &HostId) {
+        self.hub.open(host_id);
+    }
+
+    /// Hub's rows, by title.
+    pub fn hub_rows(&self) -> Vec<adw::PreferencesRow> {
+        let mut rows = Vec::new();
+        if let Some(page) = self.hub.widget().visible_page() {
+            find_all(page.upcast_ref(), &mut rows);
+        }
+        rows
+    }
+
+    /// The buttons whose tooltip is `tooltip` on Hub or the machine's page it shows, in
+    /// order.
     pub fn machines_buttons(&self, tooltip: &str) -> Vec<gtk::Button> {
         let mut buttons = Vec::new();
-        find_all(self.machines_page.widget().upcast_ref(), &mut buttons);
+        if let Some(page) = self.hub.widget().visible_page() {
+            find_all(page.upcast_ref(), &mut buttons);
+        }
         buttons.retain(|button: &gtk::Button| button.tooltip_text().as_deref() == Some(tooltip));
         buttons
     }
@@ -1539,6 +1559,11 @@ impl MainWindow {
         dialog.emit_with_details::<()>(signal, detail.expect("a detail"), &[&response]);
         dialog.close();
     }
+}
+
+#[cfg(test)]
+pub fn find_all_for_test<W: IsA<gtk::Widget>>(widget: &gtk::Widget, out: &mut Vec<W>) {
+    find_all(widget, out);
 }
 
 #[cfg(test)]
@@ -1734,7 +1759,7 @@ mod tests {
                 "Board",
                 "1",
                 "Chats",
-                "Machines",
+                "Hub",
                 "A",
                 "api",
                 "1",
@@ -1832,7 +1857,7 @@ mod tests {
         assert_eq!(window.list_title().1, "No machines yet");
         assert_eq!(
             window.sidebar_texts(),
-            ["Board", "Chats", "Machines", "0 machines"]
+            ["Board", "Chats", "Hub", "0 machines"]
         );
     }
 

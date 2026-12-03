@@ -7,7 +7,8 @@
 //!   what each session's subscription said.
 //! - `session`: one session's transcript and state, folded from its subscription.
 //! - `window`: the main window, as the Mac app's: the sidebar, the lists and the session.
-//! - `machines`: the machines page, and adding a machine.
+//! - `hub`: Hub: the hubs, their machines and their remote access.
+//! - `machines`: a machine's page, and adding a machine.
 //! - `new_session`: the New Session dialog.
 //! - `prs`: pull requests, in the session view and in the window's list of all of them.
 //! - `session_view`, `transcript`, `tools`, `markdown`: the open session, its transcript and
@@ -22,6 +23,8 @@
 mod app;
 #[cfg(all(test, target_os = "linux"))]
 mod e2e;
+#[cfg(target_os = "linux")]
+mod hub;
 #[cfg(target_os = "linux")]
 mod images;
 #[cfg(target_os = "linux")]

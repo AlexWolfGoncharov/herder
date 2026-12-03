@@ -851,8 +851,19 @@ button.request-session {
   color: @herder_text_muted;
 }
 
-/* The machines page. */
-.machines-list {
+/* Hub: the machines that sync to a hub are set in under it. */
+row.under-hub {
+  padding-left: 24px;
+}
+
+/* A machine away is expected: a ring, never red. */
+.dot.away {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1.5px @herder_text_muted;
+}
+
+/* A machine's page. */
+.machine-page {
   padding: 16px 24px 24px 24px;
 }
 
