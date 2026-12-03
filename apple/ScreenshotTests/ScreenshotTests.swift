@@ -206,6 +206,16 @@ final class ScreenshotTests: XCTestCase {
             if wait(row, "a bot conversation") {
                 press(row)
                 settle()
+                // The idle conversation's composer takes the focus; its keyboard would cover it.
+                let hide = app.keyboards.buttons["Hide keyboard"].firstMatch
+                if hide.exists { hide.tap() }
+                settle()
+                if app.keyboards.firstMatch.exists {
+                    let tree = XCTAttachment(string: app.keyboards.firstMatch.debugDescription)
+                    tree.name = "keyboard still up"
+                    tree.lifetime = .keepAlways
+                    add(tree)
+                }
                 shoot("ipad-bots")
             }
         }
