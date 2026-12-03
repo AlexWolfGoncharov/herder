@@ -4,11 +4,11 @@ name: packages
 # herder's package repositories (linux/packaging/repo) and installs from them in a fresh
 # container of each distro before anything is published.
 #
-# release.yml calls it on a tag with the run's own musl binaries; once the installs pass, the
-# repo tree goes into the GitHub Release as herder-pkgs-VERSION.tar, and the pages workflow,
-# which runs after each release, serves the newest release's tree at herder.sh/pkgs.
+# release.yml calls it on a tag with the run's own musl binaries; once the installs pass, it
+# has pages serve the tree at herder.sh/pkgs right away, and the tree goes into the GitHub
+# Release as herder-pkgs-VERSION.tar, which every later pages deploy serves.
 # Dispatched with a tag, it does the same for that existing release: it uploads the tarball to
-# it, and pages redeploys once this run succeeds. On PRs it builds and checks only, from the
+# it and redeploys pages. On PRs it builds and checks only, from the
 # latest release's binaries.
 
 on:
@@ -29,6 +29,7 @@ on:
   pull_request:
     paths:
       - "linux/packaging/repo/**"
+      - "linux/packaging/restart-services.sh"
       - ".github/workflows/packages.yml"
 
 concurrency:
@@ -221,6 +222,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -230,3 +232,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" herder-pkgs-*.tar --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Redeploy herder.sh with it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

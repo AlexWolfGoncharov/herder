@@ -100,6 +100,40 @@ run() {
       apt) apt-cache policy herder ;;
       arch) pacman -Qi herder | grep -E '^(Version|Depends On|Validated By)' ;;
     esac
+    echo '== an upgrade restarts the user services that run /usr/bin/herder'
+    # A stand-in systemd: ann's herder.service runs /usr/bin/herder, her herder-hub.service
+    # the install script's binary, and herder-vault.service is not there.
+    # rpm runs scriptlets with its own PATH, so the stand-ins replace the real tools in /usr/bin.
+    mkdir -p /run/systemd/system
+    for tool in loginctl systemctl; do
+      [ ! -e /usr/bin/\$tool ] || mv /usr/bin/\$tool /usr/bin/\$tool.real
+    done
+    printf '%s\\n' '#!/bin/sh' 'echo \"1000 ann no active\"' > /usr/bin/loginctl
+    cat > /usr/bin/systemctl <<'FAKE'
+#!/bin/sh
+echo \"\$*\" >> /tmp/systemctl.log
+case \"\$*\" in
+  *'show -P ExecStart herder.service') echo '{ path=/usr/bin/herder ; argv[]=/usr/bin/herder daemon ; }' ;;
+  *'show -P ExecStart herder-hub.service') echo '{ path=/home/ann/.local/bin/herder ; argv[]=/home/ann/.local/bin/herder daemon --hub ; }' ;;
+esac
+FAKE
+    chmod +x /usr/bin/loginctl /usr/bin/systemctl
+    case $distro in
+      arch) pacman -S --noconfirm herder ;;
+      apt) apt-get install -y --reinstall herder ;;
+      rpm) dnf reinstall -y herder ;;
+    esac
+    cat /tmp/systemctl.log
+    grep -qx -- '--user -M ann@ try-restart --no-block herder.service' /tmp/systemctl.log
+    if grep -q 'try-restart.*herder-hub' /tmp/systemctl.log; then
+      echo 'restarted a herder-hub.service that runs another herder'
+      exit 1
+    fi
+    rm -r /run/systemd/system
+    for tool in loginctl systemctl; do
+      rm /usr/bin/\$tool
+      [ ! -e /usr/bin/\$tool.real ] || mv /usr/bin/\$tool.real /usr/bin/\$tool
+    done
     echo '== herder-gtk under the broadway backend'
     command -v gtk4-broadwayd >/dev/null || case $distro in
       apt) apt-get install -qq -y libgtk-4-bin >/dev/null ;;

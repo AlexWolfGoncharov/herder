@@ -1,0 +1,5 @@
+# Restarts the herder user services that run /usr/bin/herder after an upgrade
+# (linux/packaging/restart-services.sh in herder's repo).
+post_upgrade() {
+  /usr/lib/herder/restart-services || true
+}

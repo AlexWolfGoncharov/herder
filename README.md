@@ -80,7 +80,7 @@ Set `HERDER_VERSION=1.2.3` to install a specific release.
 herder's own signed package repos install `herder` and the herder app (`herder-gtk`, with its
 launcher entry), and your system updater keeps them current. Set the repo up once:
 
-Arch and Omarchy (updates with `sudo pacman -Syu`):
+Arch and Omarchy (updates with `sudo pacman -Syu`; on Omarchy, `omarchy update`):
 
 ```sh
 curl -fsSL https://herder.sh/pkgs/herder.asc | sudo pacman-key --add -
@@ -104,7 +104,8 @@ sudo curl -fsSLo /etc/yum.repos.d/herder.repo https://herder.sh/pkgs/rpm/herder.
 sudo dnf install herder
 ```
 
-Then run `herder service install` as above. The packages are for x86_64 and aarch64; how
+Then run `herder service install` as above. Each upgrade restarts the herder services that run
+the packaged `/usr/bin/herder`. The packages are for x86_64 and aarch64; how
 they are built and signed is in [linux/packaging/repo](linux/packaging/repo/README.md).
 
 The service keeps the installing shell's `PATH`, so the daemon finds the agent CLIs your shell

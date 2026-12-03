@@ -1,28 +1,35 @@
 name: pages
 
 # Deploys site/ to GitHub Pages as herder.sh, with install.sh served at /install so that
-# `curl -fsSL https://herder.sh/install | sh` works. It also runs after each release, so the
-# Mac app download and the version in the hero point at the newest release.
+# `curl -fsSL https://herder.sh/install | sh` works. The release workflow dispatches it once
+# the GitHub Release is out, whatever its other jobs did, so the Mac app download and the
+# version in the hero point at the newest release.
 #
 # Every deploy also serves herder's package repos at /pkgs (linux/packaging/repo): the signed
 # tree packages.yml built and install-checked, taken from the newest release that has one
 # (herder-pkgs-VERSION.tar). The repos live in the releases, not in git or in an earlier
 # deploy, so a site-only deploy rebuilds them as they were and Pages only ever holds one
 # version's packages. A dispatched packages run that adds them to a release redeploys too.
+#
+# With pkgs-run, the repos come from that tag's release run instead: release.yml dispatches
+# it as soon as the packages' install checks pass, before the Mac app is built and the GitHub
+# Release is out.
 
 on:
   push:
     branches: [main]
     paths: ["site/**", "install.sh", ".github/workflows/pages.yml"]
-  workflow_run:
-    workflows: [release, packages]
-    types: [completed]
   workflow_dispatch:
+    inputs:
+      pkgs-run:
+        description: A tag's release run to take the checked package repos from
+        required: false
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
 concurrency:
   group: pages
@@ -30,9 +37,6 @@ concurrency:
 
 jobs:
   deploy:
-    if: >-
-      github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -61,7 +65,19 @@ jobs:
       - name: Add the package repos
         env:
           GH_TOKEN: ${{ github.token }}
+          PKGS_RUN: ${{ inputs.pkgs-run }}
         run: |
+          if [ -n "$PKGS_RUN" ]; then
+            # Only a release run on a tag, whose herder-pkgs artifact passed the install checks.
+            gh run view "$PKGS_RUN" --repo "$GITHUB_REPOSITORY" --json workflowName,event \
+              -q '"\(.workflowName) \(.event)"' | grep -qx 'release push'
+            gh run download "$PKGS_RUN" --repo "$GITHUB_REPOSITORY" --name herder-pkgs --dir "$RUNNER_TEMP/pkgs"
+            mkdir _site/pkgs
+            tar -xf "$RUNNER_TEMP"/pkgs/herder-pkgs-*.tar -C _site/pkgs
+            test -f _site/pkgs/apt/dists/stable/InRelease
+            echo "serving $(ls "$RUNNER_TEMP/pkgs") from release run $PKGS_RUN at /pkgs"
+            exit 0
+          fi
           for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases \
             --exclude-drafts --limit 10 --json tagName -q '.[].tagName'); do
             asset=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \

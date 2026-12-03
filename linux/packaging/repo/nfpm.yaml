@@ -27,6 +27,10 @@ contents:
   - src: ./herder-gtk
     dst: /usr/bin/herder-gtk
     file_info: { mode: 0755 }
+  # Restarts the herder user services after an upgrade; scripts below runs it.
+  - src: ./restart-services
+    dst: /usr/lib/herder/restart-services
+    file_info: { mode: 0755 }
   - src: ./sh.herder.Herder.desktop
     dst: /usr/share/applications/sh.herder.Herder.desktop
   - src: ./sh.herder.Herder.svg
@@ -44,6 +48,11 @@ contents:
   - src: ./LICENSE
     dst: /usr/share/licenses/herder/LICENSE
     packager: archlinux
+
+# deb's postinst and rpm's %post run on install and on upgrade; pacman runs post_upgrade on
+# upgrade only.
+scripts:
+  postinstall: ./postinstall.sh
 
 overrides:
   # Ubuntu 24.04 (gtk 4.14, libadwaita 1.5, glibc 2.39), where herder-gtk is built, is the
@@ -92,3 +101,5 @@ deb:
 
 archlinux:
   packager: herder <packages@herder.sh>
+  scripts:
+    postupgrade: ./postinstall.sh
