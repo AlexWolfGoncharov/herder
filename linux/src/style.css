@@ -914,3 +914,25 @@ statuspage.compact > scrolledwindow > viewport > box {
 .logo-tile.logo-figma { background-color: #F24E1E; }
 .logo-tile.logo-postgresql { background-color: #4169E1; }
 .logo-tile.logo-pagerduty { background-color: #06AC38; }
+
+/* A machine's page: its sections under its card, apart as the Mac's are. */
+.machine-sections > * {
+  margin-top: 24px;
+}
+
+.connection-card {
+  padding: 12px 14px;
+}
+
+.addresses,
+.link-health {
+  padding: 12px 14px;
+}
+
+.trip {
+  border-radius: 1.5px;
+}
+
+.trip.good { background-color: @herder_success; }
+.trip.fair { background-color: @herder_attention; }
+.trip.poor { background-color: @herder_error; }

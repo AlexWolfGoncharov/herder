@@ -1668,6 +1668,21 @@ impl MainWindow {
         self.hub.open(host_id);
     }
 
+    /// Scrolls Hub's open page to `y`, kept in bounds; whether it moved.
+    pub fn hub_scroll_to(&self, y: f64) -> bool {
+        let Some(page) = self.hub.widget().visible_page() else {
+            return false;
+        };
+        let mut scrolled: Vec<gtk::ScrolledWindow> = Vec::new();
+        find_all(page.upcast_ref(), &mut scrolled);
+        let Some(adjustment) = scrolled.first().map(gtk::ScrolledWindow::vadjustment) else {
+            return false;
+        };
+        let before = adjustment.value();
+        adjustment.set_value(y.min(adjustment.upper() - adjustment.page_size()));
+        adjustment.value() != before
+    }
+
     /// Hub's rows, by title.
     pub fn hub_rows(&self) -> Vec<adw::PreferencesRow> {
         let mut rows = Vec::new();
@@ -2084,6 +2099,10 @@ mod tests {
         ) {
         }
         fn set_hub_wireguard(&self, _: HostId, _: bool, _: Box<dyn FnOnce(Result<(), String>)>) {}
+        fn set_addresses(&self, _: HostId, _: Vec<String>) -> Result<(), String> {
+            Ok(())
+        }
+        fn connect_through(&self, _: HostId, _: String, _: Box<dyn FnOnce(Result<(), String>)>) {}
     }
 
     #[test]

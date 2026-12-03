@@ -41,6 +41,16 @@ pub trait MachineOps {
         enabled: bool,
         done: Box<dyn FnOnce(Result<(), String>)>,
     );
+    /// Sets the machine's addresses, in the order they are tried.
+    fn set_addresses(&self, host_id: HostId, addresses: Vec<String>) -> Result<(), String>;
+    /// Puts `address` first and reconnects through it now; `done` says why when it failed or
+    /// another address answered.
+    fn connect_through(
+        &self,
+        host_id: HostId,
+        address: String,
+        done: Box<dyn FnOnce(Result<(), String>)>,
+    );
 }
 
 /// A machine's page and what it does to the profile: its card, and adding a machine.
