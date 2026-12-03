@@ -224,13 +224,13 @@ linux = { todo = "P26.44" }
 id = "secret-request"
 name = "Secret request card"
 apple = "SecretRequestAsk"
-linux = { todo = "P26.45" }
+linux = "linux/src/secrets.rs:request_card"
 
 [[screen]]
 id = "secret-store"
 name = "Store-secret card"
 apple = "SecretStoreAsk"
-linux = { todo = "P26.45" }
+linux = "linux/src/secrets.rs:store_ask"
 
 # Hub and machines
 

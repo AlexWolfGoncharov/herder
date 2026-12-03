@@ -58,6 +58,8 @@ mod remote_page;
 #[cfg(all(test, target_os = "linux"))]
 mod screenshots;
 #[cfg(target_os = "linux")]
+mod secrets;
+#[cfg(target_os = "linux")]
 mod session;
 #[cfg(target_os = "linux")]
 mod session_view;

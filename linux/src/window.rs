@@ -760,7 +760,7 @@ impl MainWindow {
         recent.sort();
         recent.dedup();
         self.session_view
-            .show(key, session, machine, recent, latest);
+            .show(key, session, machine, &state.machines, recent, latest);
         true
     }
 
@@ -1217,7 +1217,11 @@ impl MainWindow {
         card.append(&opener);
 
         match &request.kind {
-            RequestKind::Approval { id, summary } => {
+            RequestKind::Approval {
+                id,
+                summary,
+                secret,
+            } => {
                 let code = gtk::Label::builder()
                     .label(summary)
                     .xalign(0.0)
@@ -1232,10 +1236,16 @@ impl MainWindow {
                     .spacing(8)
                     .homogeneous(true)
                     .build();
-                for (label, decision, class) in [
-                    ("Deny", ApprovalDecision::Deny, "deny"),
-                    ("Allow", ApprovalDecision::Allow, "allow"),
-                ] {
+                // A secret is stored from the session's card, which takes the value.
+                let decisions: &[_] = if *secret {
+                    &[("Deny", ApprovalDecision::Deny, "deny")]
+                } else {
+                    &[
+                        ("Deny", ApprovalDecision::Deny, "deny"),
+                        ("Allow", ApprovalDecision::Allow, "allow"),
+                    ]
+                };
+                for &(label, decision, class) in decisions {
                     let button = gtk::Button::with_label(label);
                     button.add_css_class(class);
                     let window = self.clone();
@@ -1253,6 +1263,14 @@ impl MainWindow {
                         );
                     });
                     buttons.append(&button);
+                }
+                if *secret {
+                    let open = gtk::Button::with_label("Open");
+                    open.add_css_class("allow");
+                    let window = self.clone();
+                    let key = request.key.clone();
+                    open.connect_clicked(move |_| window.open(&key));
+                    buttons.append(&open);
                 }
                 card.append(&buttons);
             }

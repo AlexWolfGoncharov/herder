@@ -122,6 +122,8 @@ struct State {
     key: Option<SessionKey>,
     session: Session,
     machine_name: String,
+    /// The machines this device is paired with, to find the hub a secret goes to.
+    paired: Vec<crate::secrets::Paired>,
     accounts: Vec<Account>,
     /// Why the session cannot be driven from here, if it cannot.
     read_only: Option<&'static str>,
@@ -223,6 +225,7 @@ impl SessionView {
                 key: None,
                 session: Session::default(),
                 machine_name: String::new(),
+                paired: Vec::new(),
                 accounts: Vec::new(),
                 read_only: None,
                 status: SessionStatus::Unknown,
@@ -376,6 +379,7 @@ impl SessionView {
         key: &SessionKey,
         session: &Session,
         machine: &Machine,
+        machines: &[Machine],
         recent: Vec<String>,
         latest: bool,
     ) {
@@ -417,6 +421,7 @@ impl SessionView {
                 }
             };
             state.machine_name.clone_from(&machine.name);
+            state.paired = crate::secrets::Paired::of(machines);
             state.accounts.clone_from(&machine.accounts);
             state.recent = recent;
             // Prompts that joined the transcript are no longer pending.
@@ -592,6 +597,9 @@ impl SessionView {
             self.request.remove(&child);
         }
         let card = match (approval, question) {
+            (Some(approval), _) if approval.secret_request.is_some() => {
+                self.secret_request_card(&approval)
+            }
             (Some(approval), _) => self.approval_card(&approval),
             (None, Some(question)) => self.question_card(&question),
             (None, None) => {
@@ -629,11 +637,24 @@ impl SessionView {
                 .unwrap_or_else(|| approval.summary.clone());
             (tool, command, session.approvals.len() - 1)
         };
-        let card = self.card("△ approval", &tool, approval.since, more);
-        if command != approval.summary && !approval.summary.is_empty() {
-            card.append(&wrapped(&approval.summary, true));
-        }
-        card.append(&command_view(&command));
+        // herder's own tools by their name alone: `store_secret`.
+        let tool = tool.strip_prefix("mcp__herder__").unwrap_or(&tool);
+        let card = self.card("△ approval", tool, approval.since, more);
+        // An agent's `store_secret`: Allow stores the value on the hub, in the set picked.
+        let store = match (&approval.secret, self.asked(&approval.id)) {
+            (Some(secret), Some(asked)) => {
+                let (ask, allow) = crate::secrets::store_ask(asked, secret.clone());
+                card.append(&ask);
+                Some(allow)
+            }
+            _ => {
+                if command != approval.summary && !approval.summary.is_empty() {
+                    card.append(&wrapped(&approval.summary, true));
+                }
+                card.append(&command_view(&command));
+                None
+            }
+        };
         why(
             &card,
             approval.routed_to,
@@ -673,10 +694,12 @@ impl SessionView {
                 });
             }
         };
-        let on_allow = answer(ApprovalDecision::Allow);
+        let on_allow: Rc<dyn Fn()> =
+            store.unwrap_or_else(|| Rc::new(answer(ApprovalDecision::Allow)));
         let on_deny = answer(ApprovalDecision::Deny);
         let keys = gtk::ShortcutController::new();
-        keys.add_shortcut(shortcut(gdk::Key::y, on_allow.clone()));
+        let allowing = Rc::clone(&on_allow);
+        keys.add_shortcut(shortcut(gdk::Key::y, move || allowing()));
         keys.add_shortcut(shortcut(gdk::Key::n, on_deny.clone()));
         card.add_controller(keys);
         allow.connect_clicked(move |_| on_allow());
@@ -686,6 +709,54 @@ impl SessionView {
             focus.grab_focus();
         });
         card
+    }
+
+    /// Where an approval of the open session is asked, for a secret's card.
+    fn asked(&self, approval_id: &herder_protocol::ApprovalId) -> Option<crate::secrets::Asked> {
+        let state = self.state.borrow();
+        let key = state.key.clone()?;
+        Some(crate::secrets::Asked {
+            sender: state.sender.clone()?,
+            host_id: key.host_id,
+            session_id: key.session_id,
+            approval_id: approval_id.clone(),
+            paired: state.paired.clone(),
+        })
+    }
+
+    /// An agent's `request_secret`: the owner types or pastes the value, which goes to the hub.
+    fn secret_request_card(&self, approval: &PendingApproval) -> gtk::Box {
+        let (Some(secret), Some(asked)) =
+            (approval.secret_request.clone(), self.asked(&approval.id))
+        else {
+            return self.approval_card(approval);
+        };
+        let age = gtk::Label::builder()
+            .label(age(approval.since))
+            .css_classes(["muted", "caption", "request-age"])
+            .build();
+        self.state
+            .borrow_mut()
+            .ages
+            .push((age.clone(), approval.since));
+        let decline = {
+            let view = self.clone();
+            let id = approval.id.clone();
+            move || {
+                let Some(key) = view.key() else { return };
+                view.send(CommandBody::AnswerApproval {
+                    session_id: key.session_id,
+                    approval_id: id.clone(),
+                    decision: ApprovalDecision::Deny,
+                });
+            }
+        };
+        let context = why_lines(
+            approval.routed_to,
+            approval.reason,
+            approval.note.as_deref(),
+        );
+        crate::secrets::request_card(asked, secret, &age, decline, &context)
     }
 
     // screen: request-card
@@ -1766,6 +1837,41 @@ impl SessionView {
             .emit_clicked();
     }
 
+    /// The request card shown, for its screenshot.
+    #[cfg(test)]
+    pub fn request_card(&self) -> Option<gtk::Widget> {
+        self.request.first_child()
+    }
+
+    /// Types `text` in the secret card's value field and presses Enter.
+    #[cfg(test)]
+    pub fn enter_secret(&self, text: &str) {
+        let field = find::<gtk::PasswordEntry>(self.request.upcast_ref()).expect("the value field");
+        field.set_text(text);
+        field.emit_by_name::<()>("activate", &[]);
+    }
+
+    /// Picks the set `set` from the secret card's menu or the store ask's list.
+    #[cfg(test)]
+    pub fn pick_secret_set(&self, set: &str) {
+        if let Some(list) = find::<gtk::DropDown>(self.request.upcast_ref()) {
+            let model = list.model().expect("the sets");
+            let at = (0..model.n_items())
+                .find(|&at| {
+                    model
+                        .item(at)
+                        .and_downcast::<gtk::StringObject>()
+                        .is_some_and(|item| item.string() == set)
+                })
+                .expect("the set is listed");
+            list.set_selected(at);
+            return;
+        }
+        let card = self.request.first_child().expect("the card");
+        card.activate_action("secret.set", Some(&set.to_variant()))
+            .expect("the set action");
+    }
+
     /// Picks the question card's choice `at`, as a click on its row.
     #[cfg(test)]
     pub fn answer_choice(&self, at: i32) {
@@ -2088,6 +2194,17 @@ fn why(
     reason: Option<herder_protocol::EscalationReason>,
     note: Option<&str>,
 ) {
+    for label in why_lines(routed_to, reason, note) {
+        card.append(&label);
+    }
+}
+
+/// [`why`]'s lines.
+fn why_lines(
+    routed_to: Route,
+    reason: Option<herder_protocol::EscalationReason>,
+    note: Option<&str>,
+) -> Vec<gtk::Label> {
     let mut lines = Vec::new();
     if routed_to == Route::Primary {
         lines.push("Asked the primary session first; you can answer too.".to_owned());
@@ -2097,11 +2214,14 @@ fn why(
     if let Some(note) = note {
         lines.push(format!("The primary says: {}", first_line(note)));
     }
-    for line in lines {
-        let label = wrapped(&line, false);
-        label.add_css_class("muted");
-        card.append(&label);
-    }
+    lines
+        .into_iter()
+        .map(|line| {
+            let label = wrapped(&line, false);
+            label.add_css_class("muted");
+            label
+        })
+        .collect()
 }
 
 fn shortcut(key: gdk::Key, action: impl Fn() + 'static) -> gtk::Shortcut {
