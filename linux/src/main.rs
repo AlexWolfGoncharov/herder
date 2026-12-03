@@ -16,6 +16,8 @@
 //!   composer.
 //! - `images`: images attached to prompts, their thumbnails and the full-size viewer.
 //! - `shortcuts`: the keyboard shortcuts, their cheat sheet and Settings → Shortcuts.
+//! - `skills`: Skills: the library, the accounts' and the projects' skills, and their sheets.
+//! - `project_settings`: a project's settings.
 //! - `theme`: the colour tokens and the rules that use them.
 //!
 //! GTK and libadwaita are Linux's, so on any other OS the binary only says where it runs and
@@ -44,6 +46,8 @@ mod mcp;
 #[cfg(target_os = "linux")]
 mod new_session;
 #[cfg(target_os = "linux")]
+mod project_settings;
+#[cfg(target_os = "linux")]
 mod prs;
 #[cfg(all(test, target_os = "linux"))]
 mod screenshots;
@@ -53,6 +57,8 @@ mod session;
 mod session_view;
 #[cfg(target_os = "linux")]
 mod shortcuts;
+#[cfg(target_os = "linux")]
+mod skills;
 #[cfg(target_os = "linux")]
 mod theme;
 #[cfg(target_os = "linux")]

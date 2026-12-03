@@ -876,3 +876,114 @@ fn shortcuts_screenshots() {
     settle(Duration::from_millis(400));
     capture(&shown("win.settings"), &dir.join("settings-shortcuts.png"));
 }
+
+/// Two machines sharing a skill library from git, `laptop` a commit behind `devbox`, an
+/// account's own skills, and a project that checks one in.
+pub fn skills_fleet() -> Vec<Machine> {
+    let session = SessionHead {
+        status: SessionStatus::Running,
+        ..head("s-web", Some("github.com/acme/web"))
+    };
+    let mut devbox = machine("devbox", "devbox", vec![session]);
+    let mut web = crate::lists::tests::project("github.com/acme/web", "web");
+    web.remote = Some("git@github.com:acme/web.git".to_owned());
+    devbox.projects = vec![web];
+    devbox.accounts = vec![account(
+        "claude-main",
+        Provider::Claude,
+        "Claude (work)",
+        Vec::new(),
+    )];
+    devbox.skills = Some(
+        serde_json::from_value(json!({
+            "repo": "git@github.com:acme/skills.git",
+            "head": "4f2a9c1e0b",
+            "last_pull": "2026-12-01T10:00:00Z",
+            "skills": [
+                { "name": "deploy", "description": "Ship the web app to staging, then production",
+                  "enabled": true, "providers": ["claude"] },
+                { "name": "review-pr", "description": "Review a pull request for bugs and style",
+                  "enabled": true, "providers": ["claude", "codex"] },
+            ],
+            "reload": [],
+            "accounts": [{ "account_id": "claude-main", "skills": [
+                { "name": "pdf", "description": "Read and fill PDF forms", "source": "account",
+                  "path": "skills/pdf" },
+            ]}],
+        }))
+        .expect("a skills status"),
+    );
+    devbox.session_skills.insert(
+        SessionId::new("s-web"),
+        vec![
+            serde_json::from_value(json!({
+                "name": "release-notes", "description": "Write the release notes from merged PRs",
+                "source": "project", "path": ".claude/skills/release-notes",
+            }))
+            .expect("a skill"),
+        ],
+    );
+    let mut laptop = machine("laptop", "laptop", Vec::new());
+    laptop.skills = Some(
+        serde_json::from_value(json!({
+            "repo": "git@github.com:acme/skills.git",
+            "head": "91bb07d3aa",
+            "last_pull": "2026-11-30T10:00:00Z",
+            "skills": [
+                { "name": "review-pr", "description": "Review a pull request for bugs and style",
+                  "enabled": false, "providers": [] },
+            ],
+            "reload": [],
+        }))
+        .expect("a skills status"),
+    );
+    vec![devbox, laptop]
+}
+
+/// Skills over a made-up fleet, its sheets, and a project's settings:
+/// `cargo test -p herder-gtk skills_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-skills/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn skills_screenshots() {
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("linux-skills");
+    let window = MainWindow::new(None);
+    window.set_sender(std::rc::Rc::new(|_, _| {
+        Box::pin(async { Ok(herder_protocol::CommandResult::Applied) })
+    }));
+    window.show_machines(&skills_fleet());
+    window.present();
+    window.set_size(1440, 900);
+    window.pick_for_test(crate::lists::Section::Skills);
+    for row in window.skills().rows(crate::skills::Tab::Library) {
+        if let Ok(row) = row.downcast::<adw::ExpanderRow>() {
+            row.set_expanded(true);
+        }
+    }
+    settle(Duration::from_millis(1500));
+    capture(&window.root(), &dir.join("skills.png"));
+    let dialog = |shot: &str| {
+        settle(Duration::from_millis(800));
+        let mut dialogs: Vec<adw::Dialog> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
+        let dialog = dialogs.pop().expect("the dialog");
+        capture(&dialog, &dir.join(shot));
+        dialog.close();
+        settle(Duration::from_millis(400));
+    };
+    let (_, import, new_skill) = window.skills().header_buttons();
+    new_skill.emit_clicked();
+    dialog("skill-editor.png");
+    import.emit_clicked();
+    dialog("skill-import.png");
+    window.pick_for_test(crate::lists::Section::Project(
+        herder_protocol::ProjectId::new("github.com/acme/web"),
+    ));
+    window.open_project_settings_for_test();
+    dialog("project-settings.png");
+}

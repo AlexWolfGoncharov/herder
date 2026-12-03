@@ -21,9 +21,11 @@ use crate::hub::HubPage;
 use crate::integrations::{self, IntegrationsPage};
 use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Task};
 use crate::machines::MachineOps;
+use crate::project_settings::{self, ProjectSettings};
 use crate::session::Session;
 use crate::session_view::{Sender, SessionView};
 use crate::shortcuts::{self, Keymap};
+use crate::skills::SkillsPage;
 
 /// How long the lists wait to redraw after a change, so a burst redraws once.
 const REDRAW: Duration = Duration::from_millis(120);
@@ -64,6 +66,9 @@ pub struct MainWindow {
     integrations_row: gtk::ListBoxRow,
     /// The keys the shortcuts have, which Settings rebinds.
     keymap: Rc<RefCell<Keymap>>,
+    skills: SkillsPage,
+    /// Opens the shown project's settings; only a project's list has it.
+    project_settings: gtk::Button,
     state: Rc<RefCell<State>>,
 }
 
@@ -92,6 +97,8 @@ struct State {
     shown: Option<SessionKey>,
     /// Tells the client which sessions of a machine the window shows.
     show: Option<Show>,
+    /// The project settings open over the window.
+    project_settings: Option<ProjectSettings>,
 }
 
 /// Tells the client which sessions of a machine the window shows: after a reconnect they
@@ -122,6 +129,8 @@ impl MainWindow {
         // Only owners see it, once a machine says so.
         integrations_row.set_visible(false);
         workspace.append(&integrations_row);
+        let (skills_row, _) = nav_row("accessories-text-editor-symbolic", "Skills");
+        workspace.append(&skills_row);
         let projects = nav_list();
         let footer_dots = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let footer_label = gtk::Label::builder().xalign(0.0).build();
@@ -218,7 +227,14 @@ impl MainWindow {
             .build();
         list_header.pack_start(&show_sidebar);
         list_header.pack_start(&titles);
+        let project_settings = gtk::Button::builder()
+            .icon_name("emblem-system-symbolic")
+            .tooltip_text("Project settings")
+            .visible(false)
+            .build();
+        project_settings.add_css_class("flat");
         list_header.pack_end(&add_session);
+        list_header.pack_end(&project_settings);
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search sessions, branches, projects")
             .build();
@@ -288,6 +304,8 @@ impl MainWindow {
         main.add_named(hub.widget(), Some("hub"));
         let integrations = IntegrationsPage::new();
         main.add_named(integrations.widget(), Some("integrations"));
+        let skills = SkillsPage::new();
+        main.add_named(skills.widget(), Some("skills"));
         main.add_css_class("canvas");
 
         let shell = adw::OverlaySplitView::builder()
@@ -365,6 +383,8 @@ impl MainWindow {
             integrations_row,
             // The app's own keys are kept; a test's window keeps the defaults.
             keymap: Rc::new(RefCell::new(Keymap::load(app.map(|_| Keymap::path())))),
+            skills,
+            project_settings,
             state: Rc::default(),
         };
         if let Some(app) = app {
@@ -383,10 +403,10 @@ impl MainWindow {
         });
         let picked = this.clone();
         this.workspace.connect_row_activated(move |_, row| {
-            picked.pick(if row.index() == 0 {
-                Section::Hub
-            } else {
-                Section::Integrations
+            picked.pick(match row.index() {
+                0 => Section::Hub,
+                1 => Section::Integrations,
+                _ => Section::Skills,
             });
         });
         let picked = this.clone();
@@ -437,6 +457,12 @@ impl MainWindow {
         let toaster = this.clone();
         this.integrations
             .set_toast(Rc::new(move |message| toaster.toast(message)));
+        let toaster = this.clone();
+        this.skills
+            .set_toast(Rc::new(move |message| toaster.toast(message)));
+        let opener = this.clone();
+        this.project_settings
+            .connect_clicked(move |_| opener.open_project_settings());
         this.pick(Section::Board);
         this
     }
@@ -480,6 +506,36 @@ impl MainWindow {
         );
     }
 
+    /// Opens the shown project's settings over the window.
+    fn open_project_settings(&self) {
+        let (section, sender, machines) = {
+            let state = self.state.borrow();
+            (
+                state.section.clone(),
+                state.sender.clone(),
+                state.machines.clone(),
+            )
+        };
+        let (Section::Project(project_id), Some(sender)) = (section, sender) else {
+            return;
+        };
+        let skills = self.clone();
+        let settings = ProjectSettings::new(
+            project_id,
+            project_settings::Context {
+                sender,
+                open_skills: Rc::new(move || skills.pick(Section::Skills)),
+            },
+        );
+        settings.show(&machines);
+        let closed = self.clone();
+        settings.dialog().connect_closed(move |_| {
+            closed.state.borrow_mut().project_settings = None;
+        });
+        settings.dialog().present(Some(&self.window));
+        self.state.borrow_mut().project_settings = Some(settings);
+    }
+
     /// Signs this device in from a herder:// link opened with the app.
     pub fn open_link(&self, link: &str) {
         self.hub.add_machine(&self.window, link);
@@ -494,6 +550,7 @@ impl MainWindow {
         self.state.borrow_mut().sender = Some(Rc::clone(&sender));
         self.hub.set_sender(Rc::clone(&sender));
         self.integrations.set_sender(Rc::clone(&sender));
+        self.skills.set_sender(Rc::clone(&sender));
         self.session_view.set_sender(sender);
     }
 
@@ -538,8 +595,11 @@ impl MainWindow {
         self.main.set_visible_child_name(match section {
             Section::Hub => "hub",
             Section::Integrations => "integrations",
+            Section::Skills => "skills",
             _ => "tasks",
         });
+        self.project_settings
+            .set_visible(matches!(section, Section::Project(_)));
         if self.shell.is_collapsed() {
             self.shell.set_show_sidebar(false);
         }
@@ -561,6 +621,7 @@ impl MainWindow {
             Section::Chats => (Some(1), None, None),
             Section::Hub => (None, Some(0), None),
             Section::Integrations => (None, Some(1), None),
+            Section::Skills => (None, Some(2), None),
             Section::Project(id) => (
                 None,
                 None,
@@ -581,7 +642,10 @@ impl MainWindow {
         self.ask_latest(key);
         if self.main.visible_child_name().as_deref() != Some("tasks") {
             let section = self.state.borrow().section.clone();
-            if matches!(section, Section::Hub | Section::Integrations) {
+            if matches!(
+                section,
+                Section::Hub | Section::Integrations | Section::Skills
+            ) {
                 self.state.borrow_mut().section = Section::Board;
                 self.main.set_visible_child_name("tasks");
                 self.mark_sidebar();
@@ -739,6 +803,11 @@ impl MainWindow {
             "shell"
         });
         self.integrations.show(machines);
+        self.skills.show(machines);
+        let open = self.state.borrow().project_settings.clone();
+        if let Some(open) = open {
+            open.show(machines);
+        }
         let owner = integrations::shows_integrations(machines);
         self.integrations_row.set_visible(owner);
         if !owner && self.state.borrow().section == Section::Integrations {
@@ -811,6 +880,7 @@ impl MainWindow {
             Section::Chats => "Chats".to_owned(),
             Section::Hub => "Hub".to_owned(),
             Section::Integrations => "Integrations".to_owned(),
+            Section::Skills => "Skills".to_owned(),
             Section::Project(id) => lists
                 .projects()
                 .into_iter()
@@ -1792,6 +1862,20 @@ impl MainWindow {
         self.shell.shows_sidebar()
     }
 
+    pub fn skills(&self) -> &SkillsPage {
+        &self.skills
+    }
+
+    /// Opens the shown project's settings, as its button does.
+    pub fn open_project_settings_for_test(&self) -> ProjectSettings {
+        self.project_settings.emit_clicked();
+        self.state
+            .borrow()
+            .project_settings
+            .clone()
+            .expect("the project's settings")
+    }
+
     /// Whether the window shows Welcome rather than the fleet.
     pub fn shows_welcome(&self) -> bool {
         self.outer.visible_child_name().as_deref() == Some("welcome")
@@ -1840,6 +1924,11 @@ fn find_all<W: IsA<gtk::Widget>>(widget: &gtk::Widget, out: &mut Vec<W>) {
         find_all(&widget, out);
         child = widget.next_sibling();
     }
+}
+
+#[cfg(test)]
+pub fn collect_labels_for_test(widget: &gtk::Widget, out: &mut Vec<String>) {
+    collect_labels(widget, out);
 }
 
 #[cfg(test)]
@@ -2026,6 +2115,7 @@ mod tests {
                 "Hub",
                 // An owner of a machine sees Integrations.
                 "Integrations",
+                "Skills",
                 "A",
                 "api",
                 "1",
