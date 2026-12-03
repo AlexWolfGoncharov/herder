@@ -9,6 +9,9 @@ struct ReadView: View {
     let title: String
     @Binding var path: [Route]
 
+    /// The room Reply takes at the bottom of the screen.
+    static let underReply: CGFloat = 60
+
     var body: some View {
         Group {
             if let reply = link.replies[id] {
@@ -26,6 +29,15 @@ struct ReadView: View {
                     .foregroundStyle(Palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
+                }
+                // The last line scrolls clear above Reply, and nothing reads through its glass.
+                .contentMargins(.bottom, Self.underReply, for: .scrollContent)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.62)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.underReply + 24)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
                 }
             } else if link.status == .unavailable {
                 Unavailable { await link.open(id) }
