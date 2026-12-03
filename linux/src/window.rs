@@ -18,6 +18,7 @@ use herder_protocol::{
 };
 
 use crate::hub::HubPage;
+use crate::integrations::{self, IntegrationsPage};
 use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Task};
 use crate::machines::MachineOps;
 use crate::session::Session;
@@ -55,6 +56,8 @@ pub struct MainWindow {
     empty_page: adw::NavigationPage,
     session_view: SessionView,
     hub: HubPage,
+    integrations: IntegrationsPage,
+    integrations_row: gtk::ListBoxRow,
     state: Rc<RefCell<State>>,
 }
 
@@ -109,6 +112,10 @@ impl MainWindow {
         let workspace = nav_list();
         let (machines_row, machines_badge) = nav_row("network-workgroup-symbolic", "Hub");
         workspace.append(&machines_row);
+        let (integrations_row, _) = nav_row("application-x-addon-symbolic", "Integrations");
+        // Only owners see it, once a machine says so.
+        integrations_row.set_visible(false);
+        workspace.append(&integrations_row);
         let projects = nav_list();
         let footer_dots = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let footer_label = gtk::Label::builder().xalign(0.0).build();
@@ -263,6 +270,8 @@ impl MainWindow {
         let main = gtk::Stack::new();
         main.add_named(&split, Some("tasks"));
         main.add_named(hub.widget(), Some("hub"));
+        let integrations = IntegrationsPage::new();
+        main.add_named(integrations.widget(), Some("integrations"));
         main.add_css_class("canvas");
 
         let shell = adw::OverlaySplitView::builder()
@@ -330,6 +339,8 @@ impl MainWindow {
             empty_page,
             session_view,
             hub,
+            integrations,
+            integrations_row,
             state: Rc::default(),
         };
 
@@ -344,8 +355,13 @@ impl MainWindow {
             });
         });
         let picked = this.clone();
-        this.workspace
-            .connect_row_activated(move |_, _| picked.pick(Section::Hub));
+        this.workspace.connect_row_activated(move |_, row| {
+            picked.pick(if row.index() == 0 {
+                Section::Hub
+            } else {
+                Section::Integrations
+            });
+        });
         let picked = this.clone();
         this.projects.connect_row_activated(move |_, row| {
             let project = usize::try_from(row.index())
@@ -386,6 +402,9 @@ impl MainWindow {
         add_first.set_halign(gtk::Align::Center);
         add_first.connect_clicked(move |_| adder.hub.add_machine(&adder.window));
         this.empty.set_child(Some(&add_first));
+        let toaster = this.clone();
+        this.integrations
+            .set_toast(Rc::new(move |message| toaster.toast(message)));
         this.pick(Section::Board);
         this
     }
@@ -398,6 +417,7 @@ impl MainWindow {
     pub fn set_sender(&self, sender: Sender) {
         self.state.borrow_mut().sender = Some(Rc::clone(&sender));
         self.hub.set_sender(Rc::clone(&sender));
+        self.integrations.set_sender(Rc::clone(&sender));
         self.session_view.set_sender(sender);
     }
 
@@ -439,12 +459,11 @@ impl MainWindow {
     /// Shows `section` in the list pane, or Hub.
     fn pick(&self, section: Section) {
         self.state.borrow_mut().section = section.clone();
-        self.main
-            .set_visible_child_name(if section == Section::Hub {
-                "hub"
-            } else {
-                "tasks"
-            });
+        self.main.set_visible_child_name(match section {
+            Section::Hub => "hub",
+            Section::Integrations => "integrations",
+            _ => "tasks",
+        });
         if self.shell.is_collapsed() {
             self.shell.set_show_sidebar(false);
         }
@@ -465,6 +484,7 @@ impl MainWindow {
             Section::Board => (Some(0), None, None),
             Section::Chats => (Some(1), None, None),
             Section::Hub => (None, Some(0), None),
+            Section::Integrations => (None, Some(1), None),
             Section::Project(id) => (
                 None,
                 None,
@@ -485,7 +505,7 @@ impl MainWindow {
         self.ask_latest(key);
         if self.main.visible_child_name().as_deref() != Some("tasks") {
             let section = self.state.borrow().section.clone();
-            if section == Section::Hub {
+            if matches!(section, Section::Hub | Section::Integrations) {
                 self.state.borrow_mut().section = Section::Board;
                 self.main.set_visible_child_name("tasks");
                 self.mark_sidebar();
@@ -636,6 +656,12 @@ impl MainWindow {
             self.open(&key);
         }
         self.hub.show(machines);
+        self.integrations.show(machines);
+        let owner = integrations::shows_integrations(machines);
+        self.integrations_row.set_visible(owner);
+        if !owner && self.state.borrow().section == Section::Integrations {
+            self.pick(Section::Hub);
+        }
         self.queue_lists();
     }
 
@@ -700,6 +726,7 @@ impl MainWindow {
             Section::Board => "Board".to_owned(),
             Section::Chats => "Chats".to_owned(),
             Section::Hub => "Hub".to_owned(),
+            Section::Integrations => "Integrations".to_owned(),
             Section::Project(id) => lists
                 .projects()
                 .into_iter()
@@ -1513,6 +1540,34 @@ impl MainWindow {
         texts
     }
 
+    /// Every label's text on Integrations, or the bot's page it shows, in order.
+    pub fn integrations_texts(&self) -> Vec<String> {
+        let mut texts = Vec::new();
+        if let Some(page) = self.integrations.widget().visible_page() {
+            collect_labels(page.upcast_ref(), &mut texts);
+        }
+        texts
+    }
+
+    /// Back to Integrations from a bot's page.
+    pub fn integrations_pop_for_test(&self) {
+        self.integrations.pop_to_root();
+    }
+
+    /// Opens the bot's page from Integrations, as its row does.
+    pub fn open_bot(&self, host_id: &HostId, bot_id: &herder_protocol::BotId) {
+        self.integrations.open(host_id, bot_id);
+    }
+
+    /// Integrations' rows, on it or the bot's page it shows.
+    pub fn integrations_rows(&self) -> Vec<adw::PreferencesRow> {
+        let mut rows = Vec::new();
+        if let Some(page) = self.integrations.widget().visible_page() {
+            find_all(page.upcast_ref(), &mut rows);
+        }
+        rows
+    }
+
     /// Opens the machine's page from Hub, as its row does.
     pub fn open_machine(&self, host_id: &HostId) {
         self.hub.open(host_id);
@@ -1543,6 +1598,13 @@ impl MainWindow {
         let mut texts = Vec::new();
         collect_labels(self.window.upcast_ref(), &mut texts);
         texts
+    }
+
+    /// The dialog the window shows.
+    pub fn dialog(&self) -> adw::AlertDialog {
+        let mut dialogs = Vec::new();
+        find_all(self.window.upcast_ref(), &mut dialogs);
+        dialogs.pop().expect("a dialog")
     }
 
     /// Answers the dialog the window shows with `response`, as its button does.
@@ -1760,6 +1822,8 @@ mod tests {
                 "1",
                 "Chats",
                 "Hub",
+                // An owner of a machine sees Integrations.
+                "Integrations",
                 "A",
                 "api",
                 "1",

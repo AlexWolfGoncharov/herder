@@ -4,7 +4,7 @@ The herder app for Linux: GTK 4 and libadwaita, on `herder-client-core` directly
 styled as the Mac app (`apple/`, `docs/apple-design.md`), dark as it is. It opens the same
 profile as the TUI (`$XDG_CONFIG_HOME/herder`), so machines added in either show in both.
 
-- **Sidebar:** Board (badged amber with the requests waiting on you), Chats, Hub, then
+- **Sidebar:** Board (badged amber with the requests waiting on you), Chats, Hub, Integrations, then
   every project merged across machines with its live counts (amber waiting, blue running), and
   a dot per machine at the foot.
 - **List pane:** the section's requests first, each approval answered with Deny or Allow and a
@@ -20,6 +20,12 @@ profile as the TUI (`$XDG_CONFIG_HOME/herder`), so machines added in either show
   device uses or not, and its Cloudflare tunnel and relay. **Add a Machine** signs this device in from the `herder://fleet` link an app of
   yours shares, or by address and fingerprint, as `herder login` does: an app of yours approves
   it with its passkey.
+- **Integrations** (owners of a machine): the machines' Slack and Telegram bots, each with how
+  it stands (one this device can't manage says why), opening its page: its people and their
+  roles, what new threads run on, and removing it; then the catalog, where Slack and
+  Telegram install through **Add Bot** and the rest are coming soon. The logos are the Mac
+  app's files (`apple/HerderKit/Sources/HerderKit/Resources/IntegrationLogos`, with their
+  licences in its `NOTICE.md`).
 - **New Session** (<kbd>Ctrl</kbd>+<kbd>N</kbd>): a project on a connected machine, or a chat,
   and the first prompt.
 
