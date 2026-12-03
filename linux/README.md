@@ -4,7 +4,7 @@ The herder app for Linux: GTK 4 and libadwaita, on `herder-client-core` directly
 styled as the Mac app (`apple/`, `docs/apple-design.md`), dark as it is. It opens the same
 profile as the TUI (`$XDG_CONFIG_HOME/herder`), so machines added in either show in both.
 
-- **Sidebar:** Board (badged amber with the requests waiting on you), Chats, Machines, then
+- **Sidebar:** Board (badged amber with the requests waiting on you), Chats, Hub, then
   every project merged across machines with its live counts (amber waiting, blue running), and
   a dot per machine at the foot.
 - **List pane:** the section's requests first, each approval answered with Deny or Allow and a
@@ -13,8 +13,11 @@ profile as the TUI (`$XDG_CONFIG_HOME/herder`), so machines added in either show
   and the archived tasks last. The search filters them.
 - **Session:** beside the list, its transcript with tool calls that unfold, its pull requests,
   the pending request, and the composer with the account, model and permission mode.
-- **Machines:** each machine's connection, address, sessions and herder, to reconnect, rename
-  or forget; **Add a Machine** signs this device in from the `herder://fleet` link an app of
+- **Hub:** each hub with the machines that sync to it set in under it (its connection, how
+  far it is reached and what it keeps), then the other machines, each opening its page with
+  its connection, address, sessions and herder, to reconnect, rename or forget; then each
+  hub's remote access: herder's WireGuard on it, which an owner turns on or off and this
+  device uses or not, and its Cloudflare tunnel and relay. **Add a Machine** signs this device in from the `herder://fleet` link an app of
   yours shares, or by address and fingerprint, as `herder login` does: an app of yours approves
   it with its passkey.
 - **New Session** (<kbd>Ctrl</kbd>+<kbd>N</kbd>): a project on a connected machine, or a chat,

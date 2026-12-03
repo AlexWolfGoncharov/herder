@@ -532,10 +532,11 @@ fn an_owner_removes_an_account_after_confirming_and_sees_a_refusal() {
     hub.hub_login = Some("claude-team".to_owned());
     fleet[0].accounts.push(hub);
     window.show_machines(&fleet);
-    window.pick_for_test(crate::lists::Section::Machines);
+    window.pick_for_test(crate::lists::Section::Hub);
     window.root().present();
+    window.open_machine(&HostId::new("h1"));
     settle(Duration::from_millis(50));
-    let texts = window.machines_texts();
+    let texts = window.hub_texts();
     for wanted in ["Accounts", "Claude (work)", "codex", "Claude (hub)", "hub"] {
         assert!(
             texts.iter().any(|text| text == wanted),
@@ -586,6 +587,168 @@ fn an_owner_removes_an_account_after_confirming_and_sees_a_refusal() {
     // A member sees the accounts but cannot remove them.
     fleet[0].role = Some(herder_protocol::Role::Member);
     window.show_machines(&fleet);
-    assert!(has(&window.machines_texts(), "Claude (work)"));
+    assert!(has(&window.hub_texts(), "Claude (work)"));
     assert!(window.machines_buttons("Remove Account…").is_empty());
+}
+
+/// A fleet of two hubs, each with its machines, and a machine that syncs to neither.
+fn two_hubs() -> Vec<herder_client_core::Machine> {
+    use crate::lists::tests::machine;
+    let host = |id: &str| -> herder_protocol::FleetHost {
+        serde_json::from_value(serde_json::json!({ "host_id": id, "host_name": id, "online": true, "last_seen": "2026-11-01T00:00:00Z" }))
+            .expect("a host")
+    };
+    let mut home = machine("home-hub", "home-hub", Vec::new());
+    home.hosts = vec![host("devbox"), host("laptop")];
+    let mut office = machine("office-hub", "office-hub", Vec::new());
+    office.hosts = vec![host("studio")];
+    office.role = Some(herder_protocol::Role::Member);
+    let mut laptop = machine("laptop", "laptop", Vec::new());
+    laptop.connection = herder_client_core::ConnectionState::Disconnected {
+        error: "asleep".to_owned(),
+    };
+    vec![
+        home,
+        office,
+        machine("devbox", "devbox", Vec::new()),
+        laptop,
+        machine("studio", "studio", Vec::new()),
+        machine("spare", "spare", Vec::new()),
+    ]
+}
+
+/// The hub WireGuard switches this device asked for, by hub.
+type Switched = Rc<RefCell<Vec<(HostId, bool)>>>;
+
+struct FakeOps(Switched);
+
+impl crate::machines::MachineOps for FakeOps {
+    fn reconnect(&self, _: HostId) {}
+    fn rename(&self, _: HostId, _: String) -> Result<(), String> {
+        Ok(())
+    }
+    fn forget(&self, _: HostId) -> Result<(), String> {
+        Ok(())
+    }
+    fn log_in(
+        &self,
+        _: herder_client_core::FleetMachine,
+        _: Box<dyn Fn(String)>,
+        _: Box<dyn FnOnce(Result<String, String>)>,
+    ) {
+    }
+    fn set_hub_wireguard(
+        &self,
+        host_id: HostId,
+        enabled: bool,
+        done: Box<dyn FnOnce(Result<(), String>)>,
+    ) {
+        self.0.borrow_mut().push((host_id, enabled));
+        done(Ok(()));
+    }
+}
+
+#[gtk::test]
+fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    window.set_sender(Rc::new(move |host_id: HostId, command| {
+        log.borrow_mut().push((host_id.clone(), command));
+        Box::pin(async move {
+            if host_id == HostId::new("office-hub") {
+                return Err("unsupported: get_remote_access".to_owned());
+            }
+            let remote_access = serde_json::from_value(serde_json::json!({
+                "wireguard": { "endpoint": "home.example.net:51900", "enrolled": false },
+                "tunnel": { "url": "wss://hub.example.com", "state": "up" },
+            }))
+            .expect("remote access");
+            Ok(CommandResult::RemoteAccess {
+                remote_access: Box::new(remote_access),
+            })
+        })
+    }));
+    let switched: Switched = Rc::default();
+    window.set_ops(Rc::new(FakeOps(Rc::clone(&switched))));
+    window.show_machines(&two_hubs());
+    window.pick_for_test(crate::lists::Section::Hub);
+    window.root().present();
+    until("the hubs' remote access", || {
+        has(&window.hub_texts(), "Use on this device")
+    });
+    let texts = window.hub_texts();
+    let at = |wanted: &str| {
+        texts
+            .iter()
+            .position(|text| text == wanted)
+            .unwrap_or_else(|| panic!("{wanted} in {texts:?}"))
+    };
+    // Each hub, then the machines that sync to it, then the others.
+    let order = [
+        "Hub and machines",
+        "home-hub",
+        "devbox",
+        "laptop",
+        "office-hub",
+        "studio",
+        "Other machines",
+        "spare",
+        "Remote access · home-hub",
+        "Remote access · office-hub",
+    ];
+    let places: Vec<usize> = order.iter().map(|wanted| at(wanted)).collect();
+    assert!(places.is_sorted(), "{order:?} in order in {texts:?}");
+    for wanted in [
+        "Hub · Connected\nReachable on its network only\nKeeps session copies, secrets and provider logins",
+        "On another network",
+        "These don’t sync to the hub. An owner turns it on from the machine’s page.",
+        "On, at home.example.net:51900 · not used on this device",
+        "Up at hub.example.com",
+        "The hub’s herder is too old for this. Update it.",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == wanted),
+            "{wanted} in {texts:?}"
+        );
+    }
+    // Both hubs were asked; only the owned one offers to turn WireGuard off.
+    let hubs: Vec<HostId> = asked
+        .borrow()
+        .iter()
+        .map(|(host, _)| host.clone())
+        .collect();
+    assert!(hubs.contains(&HostId::new("home-hub")) && hubs.contains(&HostId::new("office-hub")));
+    let mut buttons = Vec::new();
+    for row in window.hub_rows() {
+        let mut found = Vec::new();
+        crate::window::find_all_for_test(row.upcast_ref(), &mut found);
+        buttons.extend(
+            found
+                .into_iter()
+                .filter_map(|button: gtk::Button| button.label()),
+        );
+    }
+    assert_eq!(buttons, ["Turn Off"]);
+
+    // Using it on this device enrolls through the client, then asks the hub again.
+    let switch = window
+        .hub_rows()
+        .into_iter()
+        .find_map(|row| row.downcast::<adw::SwitchRow>().ok())
+        .expect("the switch");
+    switch.set_active(true);
+    settle(Duration::from_millis(50));
+    assert_eq!(*switched.borrow(), [(HostId::new("home-hub"), true)]);
+
+    // A machine's row opens its page.
+    let devbox = window
+        .hub_rows()
+        .into_iter()
+        .find(|row| row.title() == "devbox")
+        .expect("devbox's row");
+    devbox.emit_activate();
+    settle(Duration::from_millis(50));
+    assert!(has(&window.hub_texts(), "127.0.0.1:7447"));
 }

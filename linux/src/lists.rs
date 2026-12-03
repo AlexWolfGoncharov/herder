@@ -31,8 +31,8 @@ pub enum Section {
     Chats,
     /// One project's tasks, on every machine that has it.
     Project(ProjectId),
-    /// The machines, with their state.
-    Machines,
+    /// Hub: the hubs and machines, with their state.
+    Hub,
 }
 
 /// A project as the sidebar lists it, merged across machines.
@@ -401,7 +401,7 @@ impl Lists<'_> {
             Section::Board => !head.chat,
             Section::Chats => head.chat,
             Section::Project(id) => self.project_of(machine, head).as_ref() == Some(id),
-            Section::Machines => false,
+            Section::Hub => false,
         }
     }
 
