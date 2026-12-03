@@ -14,6 +14,7 @@ mod listen;
 pub mod logging;
 pub mod login;
 pub mod mcp;
+mod migrate;
 pub mod projects;
 pub mod providers;
 pub mod prs;
@@ -109,6 +110,7 @@ pub async fn serve(
     shutdown: CancellationToken,
 ) -> Result<()> {
     let data_dir = DataDir::open(&config.data_dir)?;
+    migrate::start(config, data_dir.root())?;
     let host = ws::Host {
         id: HostId::new(data_dir.host_id().to_string()),
         name: host_name(),
@@ -395,6 +397,7 @@ mod tests {
             public_addresses: Vec::new(),
             data_dir: tmp.path().join("data"),
             log: config::LogConfig::default(),
+            migrated: Vec::new(),
             accounts: session::Accounts::new(),
             binaries: Default::default(),
             clis: Default::default(),

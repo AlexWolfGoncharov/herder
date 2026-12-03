@@ -526,6 +526,11 @@ impl Services for FakeServices {
         *self.installed.lock().unwrap()
     }
 
+    fn uninstall(&self, _: &Service) -> anyhow::Result<()> {
+        *self.installed.lock().unwrap() = false;
+        Ok(())
+    }
+
     fn log_hint(&self, _: &Service) -> String {
         "the test's output".into()
     }

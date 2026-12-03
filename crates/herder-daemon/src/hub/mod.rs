@@ -360,6 +360,7 @@ impl Server {
 
 /// Runs the hub on `config`'s data dir and port until `shutdown`.
 pub async fn serve(config: &Config, shutdown: CancellationToken) -> Result<()> {
+    crate::migrate::secrets_key_env(|key| std::env::var_os(key))?;
     let secrets_key = SecretsKey::from_env()?;
     let cloudflare = Cloudflare {
         api: cloudflare::API,
@@ -382,6 +383,7 @@ async fn serve_with(
     shutdown: CancellationToken,
 ) -> Result<()> {
     let data_dir = DataDir::open(&config.data_dir)?;
+    crate::migrate::start(config, data_dir.root())?;
     let host = Host {
         id: HostId::new(data_dir.host_id().to_string()),
         name: crate::host_name(),
@@ -557,6 +559,7 @@ mod tests {
             public_addresses: Vec::new(),
             data_dir: tmp.join("data"),
             log: Default::default(),
+            migrated: Vec::new(),
             accounts: Default::default(),
             binaries: Default::default(),
             clis: Default::default(),

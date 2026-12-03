@@ -40,6 +40,10 @@ enum Command {
         /// Run as the hub, keeping the sessions hosts replicate to it, as `mode = "hub"`.
         #[arg(long)]
         hub: bool,
+        /// The flag `herder vault install` ran the vault with before it became the hub: only
+        /// to say what to run instead.
+        #[arg(long, hide = true)]
+        vault: bool,
     },
     /// Pair a host with the hub running on this machine, or list and revoke devices.
     Pair(pair::Args),
@@ -135,7 +139,13 @@ fn main() -> ExitCode {
         }
     };
     let result = match cli.command {
-        Some(Command::Daemon { config, hub }) => daemon(config, hub).map(|()| ExitCode::SUCCESS),
+        Some(Command::Daemon { vault: true, .. }) => Err(anyhow::anyhow!(
+            "the vault is now the hub: run `herder hub install` to move the vault `herder vault \
+             install` set up to the hub's service, or change --vault to --hub"
+        )),
+        Some(Command::Daemon { config, hub, .. }) => {
+            daemon(config, hub).map(|()| ExitCode::SUCCESS)
+        }
         Some(Command::Pair(args)) => pair::run(args).map(|()| ExitCode::SUCCESS),
         Some(Command::Claim { config }) => pair::claim(config).map(|()| ExitCode::SUCCESS),
         Some(Command::Login(args)) => login::run(args).map(|()| ExitCode::SUCCESS),
