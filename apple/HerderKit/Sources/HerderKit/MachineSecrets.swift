@@ -44,6 +44,7 @@ enum MachineSecrets: Equatable {
 /// A machine's Secrets section: the hub it fetches secrets from, with the sets granted to it
 /// and the way to that hub's Secrets tab, and the switch; or the ways to get a hub, linked
 /// for secrets only. Members see only that its owners keep this.
+// screen: machine-secrets
 struct SecretsSection: View {
     let fleet: Fleet
     let machine: Machine

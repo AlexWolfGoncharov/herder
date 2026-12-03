@@ -91,6 +91,7 @@ pub enum Size {
 }
 
 /// One PR as a list row. Activating it opens the PR in the browser.
+// screen: pull-requests
 pub fn row(pr: &PullRequest, size: Size, unlink: Option<Unlink>) -> gtk::ListBoxRow {
     let (word, class) = state(pr.state);
     let number = gtk::Label::builder()

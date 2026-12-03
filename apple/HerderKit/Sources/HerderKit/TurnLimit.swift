@@ -100,6 +100,7 @@ final class TurnLimitSetter {
 
 /// The "Turns at once" row of a machine's Capacity: its limit with a stepper for owners, what
 /// fits on the machine and how many turns run and wait now.
+// screen: turn-limit
 struct TurnLimitRow: View {
     let resources: HostResources
     let canChange: Bool

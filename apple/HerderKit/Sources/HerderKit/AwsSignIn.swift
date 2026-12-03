@@ -134,6 +134,7 @@ enum AwsSignIn {
 /// Signs the machines the user owns in to AWS IAM Identity Center at once: the owner picks a
 /// profile and the machines to sign in, and herder runs the AWS CLI's own device-code sign-in on
 /// each as a job in Activity, where the owner approves each code in the browser.
+// screen: aws-sign-in
 struct AwsSignInSheet: View {
     let fleet: Fleet
     @AppStorage("awsProfile") private var picked = ""

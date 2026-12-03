@@ -115,6 +115,7 @@ extension TranscriptBlock {
 
 /// The find bar over a transcript: the query, where the find is among its matches, and the
 /// buttons to step through them.
+// screen: find
 struct FindBar: View {
     @Binding var find: TranscriptFind
     let matches: [String]

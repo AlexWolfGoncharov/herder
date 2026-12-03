@@ -27,6 +27,7 @@ extension Fleet {
 /// The MCP servers on the Providers page, as a table of every machine's, a row per name: the
 /// machines that have it, how it connects, and a switch that turns it on or off on all of them.
 /// Its header adds one to any or all of the machines, or imports a JSON snippet.
+// screen: mcp-servers
 struct McpServersSection: View {
     let fleet: Fleet
     @State private var lists: McpServerLists?

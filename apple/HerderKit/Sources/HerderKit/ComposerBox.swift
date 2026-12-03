@@ -10,6 +10,7 @@ import PhotosUI
 
 /// The prompt box: the text on top, and inside its bottom edge the settings and permission menus
 /// with the send (or stop) button; a footer bar under it says where the session runs.
+// screen: composer
 struct ComposerBox<Footer: View>: View {
     @Binding var text: String
     /// Images going with the prompt: pasted, dropped or attached.
@@ -416,6 +417,7 @@ struct MenuLabel: View {
 }
 
 /// The composer's microphone: dictates on this device, pulsing while it listens.
+// screen: dictation
 struct DictationButton: View {
     let listening: Bool
     let action: () -> Void

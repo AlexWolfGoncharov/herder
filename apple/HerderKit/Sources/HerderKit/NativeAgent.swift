@@ -241,6 +241,7 @@ struct NativeAgentCard: View {
 
 /// A sub-agent's page: who it is and how it did, its task, its own transcript, and what it
 /// returned. It opens over its conversation, as the transcript in it may open sheets.
+// screen: native-agent
 struct NativeAgentPage: View {
     let reference: NativeAgent.ID
     let fleet: Fleet

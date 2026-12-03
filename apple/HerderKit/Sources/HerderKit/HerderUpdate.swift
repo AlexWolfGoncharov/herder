@@ -110,6 +110,7 @@ struct HerderUpdateButton: View {
 
 /// The owned machines running an older herder than the newest one among them, each with its
 /// Update; for the Providers page, next to the CLIs.
+// screen: herder-update
 struct HerderVersionsSection: View {
     let fleet: Fleet
 

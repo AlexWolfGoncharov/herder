@@ -50,6 +50,7 @@ final class TranscriptTop {
 
 /// A tick per user message down the transcript's leading edge, the one in view marked: hover
 /// one for the message and the start of its reply, click to scroll to it.
+// screen: checkpoints
 struct CheckpointRail: View {
     let checkpoints: Checkpoints
     let top: TranscriptTop

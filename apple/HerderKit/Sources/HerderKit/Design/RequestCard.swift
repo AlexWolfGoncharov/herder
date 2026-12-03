@@ -2,6 +2,7 @@ import Herder
 import SwiftUI
 
 /// An approval or a question, answerable in place with large targets.
+// screen: request-card
 struct RequestCard: View {
     let request: PendingRequest
     let fleet: Fleet

@@ -148,6 +148,7 @@ struct HubPane: View {
 /// (hidden when nothing does); the hub and the machines that sync to it, then the other
 /// machines; how they are reached from outside home; updates, when there are any; your devices; and the people. On iPhone, also the
 /// way to Skills and Providers.
+// screen: hub
 struct HubView: View {
     let fleet: Fleet
     let people: FleetPeople
@@ -237,6 +238,7 @@ struct HubView: View {
 }
 
 /// The top of Hub: each thing that needs you as a card, with the button that fixes it.
+// screen: needs-you
 struct NeedsYouSection: View {
     let problems: [HubProblem]
     let fix: (HubProblem.Fix) -> Void
@@ -308,6 +310,7 @@ struct NeedsYouCard: View {
 
 /// The updates that are out, a quiet row each with its button: a newer herder, newer provider
 /// CLIs. Nothing here needs you.
+// screen: updates
 struct UpdatesSection: View {
     let updates: [HubProblem]
     let fix: (HubProblem.Fix) -> Void
@@ -341,6 +344,7 @@ struct UpdatesSection: View {
 
 /// Your devices: a row per Mac, iPhone and terminal signed in as you, this one marked, each
 /// with how many machines it is on. A row opens You, where a device is signed out.
+// screen: devices
 struct DevicesSection: View {
     let devices: [Directory.Device]
     let open: () -> Void

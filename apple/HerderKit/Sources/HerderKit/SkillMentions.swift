@@ -95,6 +95,7 @@ extension Fleet {
 
 /// The skills a `$` mention being typed picks, above the prompt; the first is what Return
 /// chooses.
+// screen: skill-picker
 struct SkillPicker: View {
     let skills: [SessionSkill]
     let choose: (SessionSkill) -> Void

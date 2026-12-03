@@ -32,6 +32,7 @@ struct SessionButton<Label: View>: View {
 
 /// The child sessions the agent spawned, live, as T3 Code lists sub-agents: each one's provider,
 /// model and state, what it does now and how long it has run. A row opens the child.
+// screen: children-card
 struct ChildrenCard: View {
     let children: [ChildRef]
     let fleet: Fleet

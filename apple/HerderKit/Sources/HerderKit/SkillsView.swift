@@ -24,6 +24,7 @@ enum SkillsTab: String, Hashable {
 /// the skills in each account's own folder. **Project**: the skills checked in to a project.
 /// Owners add, import, edit and delete skills (`SkillActions`) and sync the library through a git
 /// repository; members only look.
+// screen: skills
 struct SkillsView: View {
     let fleet: Fleet
     @Binding var sheet: AppSheet?
@@ -393,6 +394,7 @@ enum SkillEditing: Identifiable, Hashable {
 }
 
 /// Writes a skill's `SKILL.md`: its name, description and instructions.
+// screen: skill-editor
 struct SkillEditorSheet: View {
     let fleet: Fleet
     let editing: SkillEditing
@@ -448,6 +450,7 @@ struct SkillEditorSheet: View {
 }
 
 /// Imports a skill: a folder picked on this device, or one in a git repository.
+// screen: skill-import
 struct SkillImportSheet: View {
     enum Source: Hashable { case folder, git }
 

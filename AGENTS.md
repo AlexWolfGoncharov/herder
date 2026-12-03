@@ -62,6 +62,18 @@ cargo test --workspace --doc
 - New dependencies go in `[workspace.dependencies]`; crates use `dep.workspace = true`.
 - Every crate inherits `[lints] workspace = true`.
 
+## Apps
+
+- A change to the apps' screens covers Mac, iPhone and Linux. If the Linux part can't land in
+  the same PR, the PR says so and sets the screen's entry in `docs/screens.toml` to
+  `linux = { todo = "P<n>.<m>" }`, with a Basecamp todo for it.
+- `docs/screens.toml` lists every screen, page, sheet and card, with the Swift view and the
+  Linux item that build it. Both carry a `// screen: <id>` comment on the line above them. A new
+  screen adds its entry and its tags; `scripts/screens.py` (in `ci`) checks they agree.
+- A UI PR shows screenshots of both: the Mac or iPhone, and Linux.
+- Run `scripts/screens.py --todos` (needs the `basecamp` CLI) to find screens whose todo is
+  done but still say `todo`.
+
 ## Tests
 
 - Use the fake adapter and recorded fixtures.

@@ -75,6 +75,7 @@ impl Machines {
 
     /// The machine's page: its connection, address, what runs on it and its herder, what to
     /// do with it, a hub's hosts and the machine's accounts.
+    // screen: machine-page
     pub fn card(&self, machine: &Machine) -> gtk::Box {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
         card.add_css_class("machine-card");
@@ -324,6 +325,8 @@ impl Machines {
     /// Asks for a `herder://fleet` link, or an address and fingerprint, and signs in to each
     /// machine it names, showing the code an app of yours approves.
     /// `opened` is a link opened with the app, filled in.
+    // screen: add-machine
+    // screen: join-fleet
     pub fn add_machine(&self, parent: &impl IsA<gtk::Widget>, opened: &str) {
         let Some(ops) = self.state.borrow().ops.clone() else {
             return;

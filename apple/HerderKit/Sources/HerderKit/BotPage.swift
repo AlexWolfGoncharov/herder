@@ -5,6 +5,7 @@ import SwiftUI
 /// role, what it knows (its instructions and memory), one row summing up what new threads run
 /// on, the channels with a project of their own, then removing it. Each row opens its details in
 /// a sheet; each change applies as it is made.
+// screen: bot-page
 struct BotPage: View {
     let fleet: Fleet
     let hostId: HostId
@@ -385,6 +386,7 @@ enum BotSheet: Identifiable, Hashable {
 
 /// A person's details: their member ID, the five switches their role stands for, each with
 /// what it lets them do, and the herder user they are; removing them bottom left.
+// screen: bot-person
 struct BotPersonSheet: View {
     /// The bot's name.
     let bot: String

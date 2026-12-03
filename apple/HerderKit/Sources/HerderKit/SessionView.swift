@@ -3,6 +3,7 @@ import SwiftUI
 
 /// A session: its transcript live, what it asks pinned above the composer, and the controls
 /// to prompt, interrupt, answer and switch.
+// screen: session
 struct SessionView: View {
     let fleet: Fleet
     let key: SessionKey
@@ -859,6 +860,7 @@ struct NeedsSignInChip: View {
 
 /// A new session's empty chat: what it asks, the prompt box with the model and permissions
 /// preselected, and where it runs under it; the first message creates the session.
+// screen: draft-session
 struct DraftSessionView: View {
     let fleet: Fleet
     let draft: Draft

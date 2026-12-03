@@ -5,6 +5,7 @@ import SwiftUI
 /// around them. The Board and projects show their sessions beside the open one;
 /// Machines fills the width. An object opens as a page over the section, under a breadcrumb
 /// back to it.
+// screen: shell
 struct DesktopShell: View {
     let fleet: Fleet
     @Binding var sheet: AppSheet?
@@ -455,6 +456,7 @@ struct PaneButton: View {
 /// The sidebar: what the user works on, then the workspace's setup, the projects in the order
 /// the user chose, and at the bottom, only while open work waits on an offline machine, a line
 /// that says so.
+// screen: sidebar
 struct Sidebar: View {
     #if os(macOS)
     static let topBar = Theme.headerHeight
@@ -761,6 +763,7 @@ struct IconButton: View {
 /// menu orders them, a section a day by default, a dot on those waiting for you; the archived
 /// ones last, folded away until asked for. A row's line names its branch, after its machine
 /// while the list's sessions run on more than one. Archiving the open task opens the next.
+// screen: project-sessions
 struct ProjectSessions: View {
     let fleet: Fleet
     let live: [SessionSummary]

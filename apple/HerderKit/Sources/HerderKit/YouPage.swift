@@ -329,6 +329,7 @@ extension You {
 
 /// The You page: you, your passkeys, your devices, and how to get back in. Passkeys open their
 /// sheet; Add a passkey adds one to every machine you are on.
+// screen: you
 struct YouPage: View {
     let fleet: Fleet
     @Binding var sheet: AppSheet?
@@ -613,6 +614,7 @@ extension Directory.Device {
 /// One passkey: where it is kept, when it was added, the machines that know it and its
 /// credential id, with Remove, which says what still works afterwards. The last passkey has no
 /// Remove.
+// screen: passkey
 struct PasskeySheet: View {
     let fleet: Fleet
     let you: You
@@ -703,6 +705,7 @@ struct PasskeyDetails: View {
 // MARK: - Add a passkey
 
 /// Add a passkey: where to keep it, then adding it to every machine you are on, live.
+// screen: add-passkey
 struct AddPasskeySheet: View {
     @State private var adding: PasskeyAdding
 
@@ -856,6 +859,7 @@ private struct AddingRow: View {
 
 /// If you lose your devices: how to get back in, written down before it is needed, and whether
 /// you are covered.
+// screen: recovery
 struct RecoveryPage: View {
     let fleet: Fleet
     @State private var people: FleetPeople

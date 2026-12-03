@@ -4,6 +4,7 @@ import SwiftUI
 /// Says when a session's agents act for someone its machine does not have, so the machine
 /// refuses their herder commands: someone since removed. A prompt of the reader's makes them
 /// act for the reader.
+// screen: acts-for
 struct ActsForBanner: View {
     let machine: Machine
     /// The user the session's agents act for, its primary's for a child.

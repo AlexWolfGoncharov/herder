@@ -6,6 +6,7 @@ import KeyboardShortcuts
 /// Every shortcut over the window, by group, with its key as bound now (⌘/, or Help → Keyboard
 /// Shortcuts). Read-only: the Mac rebinds them in Settings → Shortcuts. Esc, a click outside or
 /// ⌘/ again closes it.
+// screen: cheat-sheet
 struct CheatSheet: View {
     let close: () -> Void
 
@@ -146,6 +147,7 @@ public struct HerderSettings: View {
 /// Every shortcut by group, each with a recorder and a reset to its default. A key another
 /// shortcut has is refused, saying which; KeyboardShortcuts refuses the system's and other
 /// menu items' keys.
+// screen: shortcut-settings
 struct ShortcutsSettings: View {
     var body: some View {
         let keymap = Keymap.shared

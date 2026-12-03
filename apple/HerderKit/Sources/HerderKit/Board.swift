@@ -305,6 +305,7 @@ private struct NeedsYou: View {
 /// sections a day, newest first. Archiving a task completes it: the check on its row, E on the
 /// Mac or a swipe on iOS, with Undo in the toast and on ⌘Z; archiving the open task opens the next.
 /// A task opens beside the list, or is pushed.
+// screen: board
 struct BoardView: View {
     let fleet: Fleet
     /// Where an opened task opens on iPad and the Mac; `nil` pushes it.
@@ -551,6 +552,7 @@ struct TaskListNavigation: ViewModifier {
 
 /// A task list's sort menu, its choice kept under `key`: the Board's, or a project's list's
 /// and Chats'.
+// screen: board-sort
 struct BoardSortMenu: View {
     let choices: [BoardSort]
     /// Shows it as a header control, where a toolbar's menu keeps the system's look.
@@ -628,6 +630,7 @@ extension TaskState {
 /// agents, a row of its own that opens it. Which tasks are unfolded is kept on this device. A
 /// task is archived from the check its row shows on the Mac, a swipe on iOS or its context menu,
 /// where it is renamed too.
+// screen: task-row
 struct TaskListRow: View {
     let tree: TaskTree
     let fleet: Fleet

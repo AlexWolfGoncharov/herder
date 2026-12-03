@@ -60,6 +60,7 @@ const MODES: [PermissionMode; 4] = [
 ];
 
 /// The session view and the widgets it redraws. Cheap to clone: every field is shared.
+// screen: session
 #[derive(Clone)]
 pub struct SessionView {
     page: adw::NavigationPage,
@@ -91,6 +92,7 @@ pub struct SessionView {
 }
 
 /// The composer's widgets.
+// screen: composer
 #[derive(Clone)]
 struct Composer {
     /// The composer's frame: the images, the editor, the controls.
@@ -601,6 +603,7 @@ impl SessionView {
         self.bottom.set_visible_child_name("request");
     }
 
+    // screen: request-card
     fn approval_card(&self, approval: &PendingApproval) -> gtk::Box {
         let (tool, command, more) = {
             let state = self.state.borrow();
@@ -685,6 +688,7 @@ impl SessionView {
         card
     }
 
+    // screen: request-card
     fn question_card(&self, question: &PendingQuestion) -> gtk::Box {
         let more = self.state.borrow().session.questions.len() - 1;
         let card = self.card("? question", "", question.since, more);
@@ -995,6 +999,7 @@ impl SessionView {
     }
 
     /// The account, model and mode pickers' rows.
+    // screen: model-picker
     fn fill_pickers(&self, state: &State) {
         let c = &self.composer;
         let session = &state.session;

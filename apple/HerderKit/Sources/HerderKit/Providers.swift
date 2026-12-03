@@ -344,6 +344,7 @@ extension Fleet {
 /// with its fix; then the accounts, how much of each plan's limits is left and what it cost
 /// over the last week; then the provider CLIs' versions on every machine, with the installs
 /// running in their cells. A healthy account or a current CLI reads quietly.
+// screen: providers
 struct ProvidersView: View {
     let fleet: Fleet
     @Binding var sheet: AppSheet?
@@ -1149,6 +1150,7 @@ struct SetUpGaps: Equatable {
 /// Every login missing on a machine, each with a way to set it up there: the provider's own
 /// login on that machine, after its installer when the CLI is missing. Setting one up hands
 /// it to `open`, which shows its login in this sheet's place.
+// screen: provider-setup
 struct SetUpSheet: View {
     let fleet: Fleet
     let open: (ProvidersView.Setup) -> Void

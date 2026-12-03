@@ -130,6 +130,7 @@ struct BackupOffer: Equatable {
 /// approves. Done lists your other devices and backs the machine up to a hub you own. A hub
 /// your machines back up to is signed in to the same way. Any other herder link (a terminal's
 /// `herder://login`, another device's `herder://fleet`) hands over to its own sheet.
+// screen: add-machine
 struct AddMachineSheet: View {
     let fleet: Fleet
     /// Replaces this sheet with another: the one a `herder://login` or `herder://fleet` link

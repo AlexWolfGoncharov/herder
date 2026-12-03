@@ -5,6 +5,7 @@ import SwiftUI
 /// order they will run. Each can be sent now, ahead of the rest, removed, or dragged to another
 /// place, and a user's messages can be merged into one; edits from other clients arrive with the
 /// session list.
+// screen: queue-tray
 struct QueueTray: View {
     let fleet: Fleet
     let key: SessionKey

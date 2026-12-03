@@ -111,6 +111,7 @@ extension WindowLeft {
 /// apply on every machine the user owns. An endpoint account shows its endpoint in place of
 /// limits and config directories, has no login to sign in to again, and lets an owner change
 /// the endpoint and replace the key, which is never shown.
+// screen: account-page
 struct AccountPage: View {
     let fleet: Fleet
     let loginId: String

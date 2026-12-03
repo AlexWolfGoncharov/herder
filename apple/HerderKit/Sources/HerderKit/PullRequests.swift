@@ -156,6 +156,7 @@ enum PRListPresentation: Equatable {
 /// A session's PRs and its descendants' from its header chip, grouped by session: Open or All,
 /// each group's merged and closed folded away, a search once there are many, in a capped
 /// scroll built lazily, so it holds a hundred PRs.
+// screen: pull-requests
 struct PRList: View {
     let fleet: Fleet
     let key: SessionKey

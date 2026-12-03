@@ -4,6 +4,7 @@ import SwiftUI
 /// Approving a new machine or a terminal sign-in: what asks, the large code to compare with the
 /// terminal's, the fingerprint, then Approve with Face ID or Not mine; once approved, what comes
 /// next.
+// screen: approve
 struct ApprovalSheet: View {
     let approval: Approval
     /// Your teammates' names, who get no access to a new machine until you add them.
@@ -201,6 +202,7 @@ struct ApprovalSheet: View {
 
 /// The approval a `herder://own` or `herder://login` link opens, signed with this device's
 /// passkey and sent to the machine.
+// screen: approve-link
 struct ApproveSheet: View {
     let fleet: Fleet
     @State private var approval: Approval

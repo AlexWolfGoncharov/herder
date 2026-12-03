@@ -7,6 +7,7 @@ import SwiftUI
 /// secure field and never shown again. A Logins tab lists the provider logins in the
 /// CLIProxyAPI next to the hub, and adds and removes them; a Usage tab what each of them was
 /// used for on every machine.
+// screen: hub-page
 struct HubPage: View {
     let fleet: Fleet
     let hub: HostId

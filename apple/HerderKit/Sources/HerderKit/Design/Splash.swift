@@ -5,6 +5,7 @@ import SwiftUI
 /// then herder.sh's pixel wordmark etched in row by row in its colour bands, until the Board has
 /// sessions, from the offline cache or a machine, or the machines have answered. A launch with
 /// a cached Board never waits on a machine, nor on the wordmark.
+// screen: splash
 struct Splash: View {
     let fleet: Fleet
     @State private var rows = 0

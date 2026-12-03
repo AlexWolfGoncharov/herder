@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The composer's settings button: the provider's logo and the model's name, opening the
 /// session's settings (model, account, machine) in a popover.
+// screen: model-picker
 struct ModelPicker: View {
     let groups: [ModelCatalog.Group]
     let current: ModelCatalog.Choice

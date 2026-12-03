@@ -180,6 +180,7 @@ struct FailureBlock: View {
 }
 
 /// A standing failure's card: what happened, then its fixes as buttons.
+// screen: failure-card
 struct FailureCardView: View {
     let failure: Failure
     let card: FailureCard
