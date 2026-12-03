@@ -200,6 +200,7 @@ extension EnvironmentValues {
 /// `existing` opens the scan from another device; `join` signs in to the machines of a fleet
 /// link scanned instead of a machine's; `invite`, where there is one, opens a teammate's
 /// invite; `finish` ends Welcome, opening what the done step chose.
+// screen: welcome
 struct WelcomeView: View {
     let flow: WelcomeFlow
     let fleet: Fleet

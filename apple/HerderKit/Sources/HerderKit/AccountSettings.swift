@@ -248,6 +248,7 @@ struct AccountTarget: Equatable, Identifiable {
 /// the label. Each machine's login runs in Activity, so the sheet closes once they start; an
 /// endpoint account is sent to each machine, and the sheet closes once every one took it, or
 /// says why a machine refused it.
+// screen: add-account
 struct AddAccountSheet: View {
     let fleet: Fleet
     /// The machine ticked to start with; without one, every machine it can be added on.

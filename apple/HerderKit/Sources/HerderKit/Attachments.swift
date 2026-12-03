@@ -417,6 +417,7 @@ struct AttachmentStrip: View {
 }
 
 /// A user message's images, fetched from the machine once.
+// screen: message-images
 struct MessageImages: View {
     let fleet: Fleet
     let key: SessionKey

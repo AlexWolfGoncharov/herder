@@ -119,6 +119,7 @@ struct ActivityRing: View {
 
 /// The Activity list and, in its place, the detail of the job picked: the Mac's popover and the
 /// iPhone's sheet.
+// screen: activity
 struct ActivityPanel: View {
     let fleet: Fleet
     /// Closes the sheet, where there is one to close.

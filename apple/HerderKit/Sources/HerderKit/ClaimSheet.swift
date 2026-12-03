@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Claim your machines: what becomes yours, then Create passkey and claim, then the users that
 /// need a decision. Later puts it off until the next launch.
+// screen: claim
 struct ClaimSheet: View {
     @State private var claim: Claim
     /// Where the machines' versions come from as they update.

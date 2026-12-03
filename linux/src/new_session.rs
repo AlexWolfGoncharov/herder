@@ -62,6 +62,7 @@ pub fn targets(machines: &[Machine]) -> Vec<Target> {
 }
 
 /// Asks where the session runs and its first prompt, then hands them to `start`.
+// screen: new-session
 pub fn dialog(parent: &impl IsA<gtk::Widget>, machines: &[Machine], start: Start) {
     let targets = targets(machines);
     if targets.is_empty() {

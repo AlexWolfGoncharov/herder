@@ -64,6 +64,7 @@ struct MachineAttention: Equatable {
 /// A machine's page: what needs fixing there first, then its accounts, provider CLIs, MCP
 /// servers, turn limit, backup, secrets, people, public addresses and connection, its identifiers, and forgetting it. Each section
 /// is its own view below, listed once in `body`.
+// screen: machine-page
 struct MachinePage: View {
     let fleet: Fleet
     let hostId: HostId

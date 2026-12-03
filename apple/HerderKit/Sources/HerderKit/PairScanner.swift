@@ -7,6 +7,7 @@ import AVFoundation
 
 /// The camera, filling Add a machine's sheet in its form's place, looking for the QR code
 /// `herder claim` or `herder login` prints, or Add a Device shows; hands over the link in it.
+// screen: pair-scanner
 struct PairScanner: View {
     let scanned: (PairLink) -> Void
     let close: () -> Void

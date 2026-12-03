@@ -276,6 +276,7 @@ private struct PersonSheetHost: View {
 }
 
 /// One machine's people, opened from its page.
+// screen: people-page
 struct PeoplePage: View {
     let fleet: Fleet
     let hostId: HostId

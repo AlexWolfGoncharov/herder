@@ -138,6 +138,7 @@ struct Draft: Codable, Hashable, Identifiable {
 /// recently used first, then a repository on a machine for a new project: one there already, or
 /// one the machine clones. The chat opens on the machine last picked for a new session in the
 /// project, else the one the project was used on last; it can change there.
+// screen: new-session
 struct ProjectPicker: View {
     let fleet: Fleet
     let newProject: Bool
@@ -610,6 +611,7 @@ struct LinkVerdict: Equatable {
 }
 
 /// A machine's round trips: the numbers, a verdict, and the recent ones as bars.
+// screen: link-quality
 struct LinkQualityView: View {
     let quality: ConnectionQuality
     let roundTrips: [RoundTrip]
@@ -771,6 +773,7 @@ enum Clipboard {
 
 /// A machine's folders, browsed through the daemon: git repositories are marked; picking one
 /// sets the path.
+// screen: folder-browser
 struct FolderBrowser: View {
     let fleet: Fleet
     let hostId: HostId

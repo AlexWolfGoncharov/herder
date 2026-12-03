@@ -52,6 +52,7 @@ struct HeaderTarget: Identifiable {
 
 /// Sets the headers one tunnel address sends on its upgrade. The values already set are not
 /// shown: typing replaces them all, and an empty box removes them.
+// screen: address-headers
 struct AddressHeadersSheet: View {
     let fleet: Fleet
     let target: HeaderTarget

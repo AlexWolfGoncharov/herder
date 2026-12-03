@@ -4,6 +4,7 @@ import SwiftUI
 /// Where other devices reach a machine from outside its networks: the public addresses its
 /// owner sets here once. They are the machine's setting, so it names them in every hello, invite
 /// and claim link, and every device of every person on it dials them with nothing to type.
+// screen: public-addresses
 struct PublicAddressesSection: View {
     let fleet: Fleet
     let machine: Machine

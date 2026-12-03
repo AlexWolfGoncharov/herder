@@ -6,6 +6,7 @@ import SwiftUI
 /// them join each machine once with a passkey of their own, as a QR code, a share and a copy.
 /// Each machine mints its own invite, so the link covers the machines ticked now; a machine
 /// added later needs another invite. Minting asks for your passkey once per machine.
+// screen: invite
 struct InviteSheet: View {
     let fleet: Fleet
     @State private var maker: InviteMaker

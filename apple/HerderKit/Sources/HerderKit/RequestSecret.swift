@@ -5,6 +5,7 @@ import SwiftUI
 /// goes as a chip that changes the set, the agent's hint as a link and steps, and, fixed at the
 /// bottom, the value field with Paste or Store. Only the hint scrolls, so short of room (the
 /// keyboard up under a pinned card, a long hint) the field and Store stay in view.
+// screen: secret-request
 struct SecretRequestAsk: View {
     let request: PendingRequest
     let fleet: Fleet

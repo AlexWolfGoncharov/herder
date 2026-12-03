@@ -46,6 +46,7 @@ enum CompactTab: Hashable, CaseIterable {
 }
 
 /// The fleet: tabs on iPhone; herder's own sidebar and panes on iPad and the Mac.
+// screen: phone-tabs
 struct FleetView: View {
     let fleet: Fleet
     /// Everyone on the machines: Hub lists them, and what needs you there counts on them.

@@ -1,0 +1,561 @@
+# Every screen, page, sheet and card of the apps, and where each one lives on the Mac and iPhone
+# (`apple/HerderKit`) and in the Linux app (`linux/`). AGENTS.md ("Apps") says why: a change
+# to a screen covers both, or says here which todo brings Linux level.
+#
+# Each entry:
+#   id     the tag both apps carry: a `// screen: <id>` comment right above the Swift view type
+#          and above the Linux item that builds it (its doc comment and attributes may sit
+#          between).
+#   name   what people call it.
+#   apple  the Swift view type that carries the tag.
+#   linux  one of
+#            "linux/src/<file>.rs:<item>"  the fn, struct or impl that carries the tag;
+#            { todo = "P<n>.<m>" }        not level yet: the Basecamp todo that makes it so;
+#            { na = "<why>" }             Apple-only for a reason that holds on Linux too.
+#
+# `scripts/screens.py` checks this file against the tags (the `ci` workflow runs it);
+# `scripts/screens.py --todos` also asks Basecamp whether a todo here is already done.
+
+# The window and its lists
+
+[[screen]]
+id = "shell"
+name = "Window: sidebar, list and session side by side"
+apple = "DesktopShell"
+linux = "linux/src/window.rs:MainWindow"
+
+[[screen]]
+id = "phone-tabs"
+name = "iPhone tabs"
+apple = "FleetView"
+linux = { na = "the iPhone's tab bar; a narrow Linux window folds its panes as the Mac's does (shell)" }
+
+[[screen]]
+id = "sidebar"
+name = "Sidebar"
+apple = "Sidebar"
+linux = "linux/src/window.rs:show_sidebar"
+
+[[screen]]
+id = "board"
+name = "Board"
+apple = "BoardView"
+linux = "linux/src/window.rs:show_lists"
+
+[[screen]]
+id = "project-sessions"
+name = "A project's tasks, and Chats"
+apple = "ProjectSessions"
+linux = "linux/src/window.rs:show_lists"
+
+[[screen]]
+id = "task-row"
+name = "Task row"
+apple = "TaskListRow"
+linux = "linux/src/window.rs:task_row"
+
+[[screen]]
+id = "request-card"
+name = "Approval and question card"
+apple = "RequestCard"
+linux = "linux/src/window.rs:request_card"
+
+[[screen]]
+id = "board-sort"
+name = "Sort menu"
+apple = "BoardSortMenu"
+linux = { todo = "P26.40" }
+
+[[screen]]
+id = "stalled-work"
+name = "Stalled work line"
+apple = "StalledWork"
+linux = { todo = "P26.40" }
+
+[[screen]]
+id = "acts-for"
+name = "Acts-for banner"
+apple = "ActsForBanner"
+linux = { todo = "P26.40" }
+
+[[screen]]
+id = "demo-banner"
+name = "Demo banner"
+apple = "DemoBanner"
+linux = { todo = "P26.40" }
+
+[[screen]]
+id = "splash"
+name = "Launch splash"
+apple = "Splash"
+linux = { todo = "P26.40" }
+
+[[screen]]
+id = "welcome"
+name = "Welcome and sign-in"
+apple = "WelcomeView"
+linux = "linux/src/window.rs:welcome_page"
+
+[[screen]]
+id = "pair-scanner"
+name = "QR scanner"
+apple = "PairScanner"
+linux = { na = "scans a code with the iPhone's camera; Linux signs in from the link the code holds (join-fleet)" }
+
+# Starting a session
+
+[[screen]]
+id = "new-session"
+name = "New Session"
+apple = "ProjectPicker"
+linux = "linux/src/new_session.rs:dialog"
+
+[[screen]]
+id = "draft-session"
+name = "A new session's empty chat"
+apple = "DraftSessionView"
+linux = { todo = "P26.41" }
+
+[[screen]]
+id = "folder-browser"
+name = "Folder browser"
+apple = "FolderBrowser"
+linux = { todo = "P26.41" }
+
+[[screen]]
+id = "skill-picker"
+name = "Skill mentions in the prompt"
+apple = "SkillPicker"
+linux = { todo = "P26.41" }
+
+# A session
+
+[[screen]]
+id = "session"
+name = "Session view"
+apple = "SessionView"
+linux = "linux/src/session_view.rs:SessionView"
+
+[[screen]]
+id = "composer"
+name = "Composer"
+apple = "ComposerBox"
+linux = "linux/src/session_view.rs:Composer"
+
+[[screen]]
+id = "model-picker"
+name = "Account, model and permission pickers"
+apple = "ModelPicker"
+linux = "linux/src/session_view.rs:fill_pickers"
+
+[[screen]]
+id = "dictation"
+name = "Dictation"
+apple = "DictationButton"
+linux = { na = "Apple's on-device speech recognition; Linux desktops have no system recognizer to hand it to" }
+
+[[screen]]
+id = "message-images"
+name = "A message's images, and the image viewer"
+apple = "MessageImages"
+linux = "linux/src/images.rs:Gallery"
+
+[[screen]]
+id = "pull-requests"
+name = "Pull requests"
+apple = "PRList"
+linux = "linux/src/prs.rs:row"
+
+[[screen]]
+id = "queue-tray"
+name = "Queued messages"
+apple = "QueueTray"
+linux = { todo = "P26.42" }
+
+[[screen]]
+id = "checkpoints"
+name = "Checkpoint rail"
+apple = "CheckpointRail"
+linux = { todo = "P26.42" }
+
+[[screen]]
+id = "find"
+name = "Find in the transcript"
+apple = "FindBar"
+linux = { todo = "P26.42" }
+
+[[screen]]
+id = "inspector"
+name = "Session inspector"
+apple = "SessionInspector"
+linux = { todo = "P26.42" }
+
+[[screen]]
+id = "children-card"
+name = "Child sessions card"
+apple = "ChildrenCard"
+linux = { todo = "P26.42" }
+
+[[screen]]
+id = "failure-card"
+name = "Failure card"
+apple = "FailureCardView"
+linux = { todo = "P26.42" }
+
+[[screen]]
+id = "artifacts"
+name = "Artifact viewer"
+apple = "ArtifactViewer"
+linux = { todo = "P26.43" }
+
+[[screen]]
+id = "native-agent"
+name = "Sub-agent page"
+apple = "NativeAgentPage"
+linux = { todo = "P26.43" }
+
+[[screen]]
+id = "terminal"
+name = "Terminal"
+apple = "TerminalPane"
+linux = { todo = "P26.44" }
+
+[[screen]]
+id = "secret-request"
+name = "Secret request card"
+apple = "SecretRequestAsk"
+linux = { todo = "P26.45" }
+
+[[screen]]
+id = "secret-store"
+name = "Store-secret card"
+apple = "SecretStoreAsk"
+linux = { todo = "P26.45" }
+
+# Hub and machines
+
+[[screen]]
+id = "hub"
+name = "Hub"
+apple = "HubView"
+linux = "linux/src/hub.rs:HubPage"
+
+[[screen]]
+id = "needs-you"
+name = "Hub: what needs you"
+apple = "NeedsYouSection"
+linux = { todo = "P26.46" }
+
+[[screen]]
+id = "updates"
+name = "Hub: updates"
+apple = "UpdatesSection"
+linux = { todo = "P26.46" }
+
+[[screen]]
+id = "devices"
+name = "Hub: your devices"
+apple = "DevicesSection"
+linux = { todo = "P26.46" }
+
+[[screen]]
+id = "hub-page"
+name = "A hub's page: overview, secrets, logins, usage"
+apple = "HubPage"
+linux = { todo = "P26.46" }
+
+[[screen]]
+id = "machine-page"
+name = "Machine page"
+apple = "MachinePage"
+linux = "linux/src/machines.rs:card"
+
+[[screen]]
+id = "connection-card"
+name = "Connection card"
+apple = "ConnectionCard"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "link-quality"
+name = "Round trips"
+apple = "LinkQualityView"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "machine-secrets"
+name = "Machine page: Secrets"
+apple = "SecretsSection"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "mcp-servers"
+name = "MCP servers and their sheets"
+apple = "McpServersSection"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "backup"
+name = "Machine page: Backup"
+apple = "BackupSection"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "turn-limit"
+name = "Machine page: Turns at once"
+apple = "TurnLimitRow"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "public-addresses"
+name = "Machine page: Public addresses"
+apple = "PublicAddressesSection"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "herder-update"
+name = "herder versions and Update"
+apple = "HerderVersionsSection"
+linux = { todo = "P26.47" }
+
+[[screen]]
+id = "remote-access"
+name = "Remote access"
+apple = "RemoteAccessPage"
+linux = { todo = "P26.48" }
+
+[[screen]]
+id = "address-headers"
+name = "Tunnel address headers"
+apple = "AddressHeadersSheet"
+linux = { todo = "P26.48" }
+
+[[screen]]
+id = "add-machine"
+name = "Add a Machine"
+apple = "AddMachineSheet"
+linux = "linux/src/machines.rs:add_machine"
+
+[[screen]]
+id = "join-fleet"
+name = "Sign in to a fleet link"
+apple = "JoinFleetSheet"
+linux = "linux/src/machines.rs:add_machine"
+
+# Providers
+
+[[screen]]
+id = "providers"
+name = "Providers"
+apple = "ProvidersView"
+linux = { todo = "P26.49" }
+
+[[screen]]
+id = "account-page"
+name = "Account page"
+apple = "AccountPage"
+linux = { todo = "P26.49" }
+
+[[screen]]
+id = "add-account"
+name = "Add Account"
+apple = "AddAccountSheet"
+linux = { todo = "P26.49" }
+
+[[screen]]
+id = "provider-setup"
+name = "Set up missing logins"
+apple = "SetUpSheet"
+linux = { todo = "P26.49" }
+
+[[screen]]
+id = "hub-logins"
+name = "A hub's provider logins"
+apple = "ProviderLoginsSection"
+linux = { todo = "P26.49" }
+
+[[screen]]
+id = "add-provider-login"
+name = "Add a hub login"
+apple = "AddProviderLoginSheet"
+linux = { todo = "P26.49" }
+
+[[screen]]
+id = "aws-sign-in"
+name = "AWS sign-in"
+apple = "AwsSignInSheet"
+linux = { todo = "P26.49" }
+
+# People, devices and passkeys
+
+[[screen]]
+id = "people"
+name = "People"
+apple = "PeopleView"
+linux = { todo = "P26.50" }
+
+[[screen]]
+id = "person"
+name = "A person's sheet"
+apple = "PersonSheet"
+linux = { todo = "P26.50" }
+
+[[screen]]
+id = "people-page"
+name = "A machine's people"
+apple = "PeoplePage"
+linux = { todo = "P26.50" }
+
+[[screen]]
+id = "invite"
+name = "Invite"
+apple = "InviteSheet"
+linux = { todo = "P26.50" }
+
+[[screen]]
+id = "join-invite"
+name = "Accept an invite"
+apple = "JoinInviteSheet"
+linux = { todo = "P26.50" }
+
+[[screen]]
+id = "you"
+name = "You"
+apple = "YouPage"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "passkey"
+name = "A passkey's sheet"
+apple = "PasskeySheet"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "add-passkey"
+name = "Add a passkey"
+apple = "AddPasskeySheet"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "recovery"
+name = "Recovery"
+apple = "RecoveryPage"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "add-device"
+name = "Add a Device"
+apple = "AddDeviceSheet"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "approve"
+name = "Approve a machine or a terminal sign-in"
+apple = "ApprovalSheet"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "approve-link"
+name = "Approve from a link"
+apple = "ApproveSheet"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "action-request"
+name = "A passkey-less device's request"
+apple = "ActionRequestSheet"
+linux = { todo = "P26.51" }
+
+[[screen]]
+id = "claim"
+name = "Claim your machines"
+apple = "ClaimSheet"
+linux = { todo = "P26.51" }
+
+# Integrations and bots
+
+[[screen]]
+id = "integrations"
+name = "Integrations"
+apple = "IntegrationsView"
+linux = "linux/src/integrations.rs:IntegrationsPage"
+
+[[screen]]
+id = "bot-page"
+name = "Bot page"
+apple = "BotPage"
+linux = "linux/src/integrations.rs:BotPage"
+
+[[screen]]
+id = "add-bot"
+name = "Add Bot"
+apple = "AddBotSheet"
+linux = "linux/src/integrations.rs:add_bot"
+
+[[screen]]
+id = "bot-person"
+name = "A bot person's details"
+apple = "BotPersonSheet"
+linux = { todo = "P26.52" }
+
+[[screen]]
+id = "bot-knowledge"
+name = "Bot knowledge"
+apple = "BotKnowledgeSheet"
+linux = { todo = "P26.52" }
+
+[[screen]]
+id = "bot-sessions"
+name = "Bots' conversations"
+apple = "BotSessions"
+linux = { todo = "P26.52" }
+
+# Projects, skills, activity and shortcuts
+
+[[screen]]
+id = "project-settings"
+name = "Project settings"
+apple = "ProjectSettingsPage"
+linux = { todo = "P26.53" }
+
+[[screen]]
+id = "skills"
+name = "Skills"
+apple = "SkillsView"
+linux = { todo = "P26.53" }
+
+[[screen]]
+id = "skill-editor"
+name = "Edit a skill"
+apple = "SkillEditorSheet"
+linux = { todo = "P26.53" }
+
+[[screen]]
+id = "skill-import"
+name = "Import skills"
+apple = "SkillImportSheet"
+linux = { todo = "P26.53" }
+
+[[screen]]
+id = "activity"
+name = "Activity (jobs)"
+apple = "ActivityPanel"
+linux = { todo = "P26.54" }
+
+[[screen]]
+id = "cheat-sheet"
+name = "Shortcuts cheat sheet"
+apple = "CheatSheet"
+linux = { todo = "P26.55" }
+
+[[screen]]
+id = "shortcut-settings"
+name = "Settings: Shortcuts"
+apple = "ShortcutsSettings"
+linux = { todo = "P26.55" }
+
+[[screen]]
+id = "diagnostics-ask"
+name = "Diagnostics question"
+apple = "DiagnosticsAsk"
+linux = { na = "the Linux app sends no diagnostics, so there is nothing to ask" }

@@ -195,6 +195,7 @@ extension Fleet {
 
 /// A session's shells: one tab per shell the machine has open for it, a new one, and the
 /// emulator for the selected tab. Owners only, as the daemon enforces.
+// screen: terminal
 struct TerminalPane: View {
     let fleet: Fleet
     let key: SessionKey

@@ -386,6 +386,7 @@ extension FleetJoin {
 /// Add a device: the `herder://fleet` link of every machine this device has, as a large QR
 /// code for your other device to scan, with the machines it shares by name. The link is read
 /// from your connected machines as the sheet opens.
+// screen: add-device
 struct AddDeviceSheet: View {
     let fleet: Fleet
     @State private var link: Result<FleetLink, Error>?
@@ -482,6 +483,7 @@ struct AddDeviceButtons: View {
 }
 
 /// Signing in to the machines of a `herder://fleet` link, with your passkey.
+// screen: join-fleet
 struct JoinFleetSheet: View {
     @State private var join: FleetJoin
 

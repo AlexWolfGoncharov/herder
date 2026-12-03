@@ -208,6 +208,7 @@ extension Fleet {
 }
 
 /// Joining from a teammate's `herder://invite` link.
+// screen: join-invite
 struct JoinInviteSheet: View {
     let fleet: Fleet
     @State private var join: InviteJoin

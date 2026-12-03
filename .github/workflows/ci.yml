@@ -22,6 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Every screen of the apps is on Linux too, or names the todo that brings it there
+      # (AGENTS.md, "Apps").
+      - run: python3 scripts/screens.py
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       # The Linux app (linux/) builds on GTK 4 and libadwaita, and its window tests need a

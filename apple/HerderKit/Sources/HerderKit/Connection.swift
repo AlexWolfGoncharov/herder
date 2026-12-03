@@ -215,6 +215,7 @@ struct ConnectionFacts: Equatable {
 /// long it has been up, reconnects, why it is offline, and this device's messages on their way
 /// to it. Opened from a session's status line and a message's delivery line; the head of a
 /// machine page's Connection section.
+// screen: connection-card
 struct ConnectionCard: View {
     let fleet: Fleet
     let hostId: HostId

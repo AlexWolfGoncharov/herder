@@ -191,6 +191,7 @@ struct IntegrationLogo: View {
 
 /// Integrations: the fleet's bots, each with how it stands and opening as its page, then the
 /// catalog, where Slack and Telegram install through Add Bot and the rest are coming soon.
+// screen: integrations
 struct IntegrationsView: View {
     let fleet: Fleet
     @Binding var sheet: AppSheet?

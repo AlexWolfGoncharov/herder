@@ -3,6 +3,7 @@ import Herder
 import SwiftUI
 
 /// A session's details beside its chat: what happened, turn by turn, and its statistics.
+// screen: inspector
 struct SessionInspector: View {
     let fleet: Fleet
     let key: SessionKey

@@ -6,6 +6,7 @@ import SwiftUI
 /// connecting, or a hub, say nothing either. It opens the machine's page in Hub, or Hub when it
 /// names more than one. At the foot of the sidebar, as a mark alone on the rail, and at the foot
 /// of the iPhone's Board.
+// screen: stalled-work
 struct StalledWork: View {
     let machines: [MachineSummary]
     /// The mark alone, the line in its tooltip, for the rail.

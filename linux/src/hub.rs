@@ -215,6 +215,7 @@ enum Remote {
 }
 
 /// Hub, with the machine pages it opens. Cheap to clone.
+// screen: hub
 #[derive(Clone)]
 pub struct HubPage {
     nav: adw::NavigationView,

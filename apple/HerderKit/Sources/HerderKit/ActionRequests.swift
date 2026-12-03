@@ -82,6 +82,7 @@ final class ActionApproval {
 
 /// A request of a device without a passkey: what it asks to do on which machine, who asks, and
 /// how long it waits; then Approve with Face ID or Refuse.
+// screen: action-request
 struct ActionRequestSheet: View {
     let approval: ActionApproval
     var biometry = Biometry.name

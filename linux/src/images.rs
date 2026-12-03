@@ -313,6 +313,7 @@ enum Fetched {
 }
 
 /// The open session's images, fetched once each and kept while it is open. Cheap to clone.
+// screen: message-images
 #[derive(Clone)]
 pub struct Gallery {
     fetch: Fetch,

@@ -28,6 +28,7 @@ use crate::session_view::{Sender, SessionView};
 const REDRAW: Duration = Duration::from_millis(120);
 
 /// The main window and the widgets it redraws. Cheap to clone: every field is shared.
+// screen: shell
 #[derive(Clone)]
 pub struct MainWindow {
     window: adw::ApplicationWindow,
@@ -736,6 +737,8 @@ impl MainWindow {
     }
 
     /// Redraws the sidebar and the list pane from the state.
+    // screen: board
+    // screen: project-sessions
     fn show_lists(&self) {
         self.state.borrow_mut().queued = false;
         self.show_sidebar();
@@ -849,6 +852,7 @@ impl MainWindow {
     }
 
     /// Redraws the sidebar's counts, projects and machines.
+    // screen: sidebar
     fn show_sidebar(&self) {
         let state = self.state.borrow();
         let lists = Lists {
@@ -909,6 +913,7 @@ impl MainWindow {
     }
 
     /// A request's card: what waits, on which session, and its answers.
+    // screen: request-card
     fn request_card(&self, request: &Request, now: Timestamp) -> gtk::Box {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
         card.add_css_class("request-card");
@@ -1192,6 +1197,7 @@ fn day(at: Timestamp) -> String {
 /// Welcome, on a device with no machines, as the Mac app's: what herder is, then the way in
 /// for someone who already uses it, signing in with a code an app of theirs approves, and
 /// for someone new. Its two rows, to wire.
+// screen: welcome
 fn welcome_page() -> (gtk::Widget, adw::ActionRow, adw::ActionRow) {
     let new = adw::ActionRow::builder()
         .title("I’m new to herder")
@@ -1398,6 +1404,7 @@ pub fn glyph(status: SessionStatus, waiting: bool) -> gtk::Label {
 }
 
 /// A task's row: its glyph, title and age; what it is doing; its project, branch and machine.
+// screen: task-row
 fn task_row(task: &Task, now: Timestamp, open: bool, child: bool) -> gtk::ListBoxRow {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.add_css_class("task-row");

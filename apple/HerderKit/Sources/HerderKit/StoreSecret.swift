@@ -37,6 +37,7 @@ extension Fleet {
 
 /// What an agent's `store_secret` asks: "Store ~/Downloads/AuthKey_X.p8 (257 B) as
 /// ASC_PRIVATE_KEY in personal on herder-hub-0?", with the hub's sets to pick another from.
+// screen: secret-store
 struct SecretStoreAsk: View {
     let fleet: Fleet
     let hostId: HostId

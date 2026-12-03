@@ -92,6 +92,7 @@ extension Fleet {
 /// A machine's Backup section: the hub it backs up to and how far that got, its Back up
 /// switch, and stopping; or the ways to get a hub to back up to.
 /// It shows where the machine last said it backs up while it asks again.
+// screen: backup
 struct BackupSection: View {
     let fleet: Fleet
     let machine: Machine

@@ -22,6 +22,7 @@ extension EnvironmentValues {
 }
 
 /// The band across the top of the demo: it is one, and the way out.
+// screen: demo-banner
 struct DemoBanner: View {
     let leave: () -> Void
 

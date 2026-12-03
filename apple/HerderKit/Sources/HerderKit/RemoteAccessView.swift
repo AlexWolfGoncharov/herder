@@ -167,6 +167,7 @@ struct RemoteAccessCard: View {
 }
 
 /// The Remote access page: how the fleet is reached now, in a line, then a tab per way in.
+// screen: remote-access
 struct RemoteAccessPage: View {
     let fleet: Fleet
     /// The hub whose remote access this is; nil with none.

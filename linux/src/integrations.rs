@@ -363,6 +363,7 @@ fn installed(machines: &[Machine], bots: &HashMap<HostId, MachineBots>) -> Vec<I
 pub type Toast = Rc<dyn Fn(&str)>;
 
 /// Integrations, with the bot pages it opens. Cheap to clone.
+// screen: integrations
 #[derive(Clone)]
 pub struct IntegrationsPage {
     nav: adw::NavigationView,
@@ -823,6 +824,7 @@ impl IntegrationsPage {
     /// machine's hub as machine-level secrets, in a set of the bot's own granted to the
     /// machine for its own use, then the bot on the machine. A device without a passkey has
     /// the hub ask your other devices to approve the secrets.
+    // screen: add-bot
     fn add_bot(&self, anchor: &gtk::Button, kind: BotKind) {
         let machines = self.state.borrow().machines.clone();
         let targets: Vec<(HostId, String)> = bot_machines(&machines)
@@ -1274,6 +1276,7 @@ fn abilities(user: &BotUser) -> String {
 
 /// A bot's page, in the settings pattern: what needs fixing, a row per person with their
 /// role, what new threads run on, about it, then removing it. Each change applies as made.
+// screen: bot-page
 struct BotPage;
 
 impl BotPage {

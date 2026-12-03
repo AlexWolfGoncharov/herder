@@ -101,6 +101,7 @@ final class DiagnosticsSwitch {
 
 /// The question on first launch: a card at the bottom of the window, which goes away once
 /// answered. Nothing is sent before the person says yes.
+// screen: diagnostics-ask
 struct DiagnosticsAsk: View {
     let answer: (Bool) -> Void
 

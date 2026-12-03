@@ -122,6 +122,7 @@ extension Fleet {
 
 /// Adds a bot in four short steps: where it runs and its kind, its name, the chat's app to
 /// create, then its tokens. It starts on `kind`, the integration it was installed from.
+// screen: add-bot
 struct AddBotSheet: View {
     let fleet: Fleet
     @State private var setup: BotSetup

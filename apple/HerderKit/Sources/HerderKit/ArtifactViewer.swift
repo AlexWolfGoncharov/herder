@@ -13,6 +13,7 @@ import AppKit
 /// Pages, pictures and PDFs open fitting the width and zoom (⌘+ ⌘− ⌘0 for actual size, ⌘9 to
 /// fit); the toolbar opens it in the browser, copies its link, saves or shares it, and steps
 /// through the session's other artifacts. Esc closes it.
+// screen: artifacts
 struct ArtifactViewer: View {
     /// Which artifact a Mac window shows.
     struct Ref: Codable, Hashable {

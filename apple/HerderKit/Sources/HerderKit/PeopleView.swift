@@ -4,6 +4,7 @@ import SwiftUI
 /// The People section of Setup: one row per person, you first, each with the line that says
 /// where they can do what and a menu of their role across your machines. A row opens the
 /// person's sheet (`PersonSheet`), or You for you. Machines never show as people.
+// screen: people
 struct PeopleView: View {
     let directory: Directory
     /// Sets a person's role on one machine, or on every machine for nil; a nil role takes
@@ -78,6 +79,7 @@ struct PeopleView: View {
 
 /// A teammate's sheet: their role on all your machines or on each one, their devices, each
 /// signed out on its own, and Remove, which takes them off every machine you own.
+// screen: person
 struct PersonSheet: View {
     let directory: Directory
     let person: Directory.Person

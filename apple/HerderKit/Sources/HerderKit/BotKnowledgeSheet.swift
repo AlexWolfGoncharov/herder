@@ -4,6 +4,7 @@ import SwiftUI
 /// A bot's instructions and memory, as one sheet: the instructions its owners write, then the
 /// facts it keeps, each edited in place or deleted, with where it was learned. Members see both
 /// and change neither.
+// screen: bot-knowledge
 struct BotKnowledgeSheet: View {
     let knowledge: BotKnowledge
     let name: String

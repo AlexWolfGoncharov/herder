@@ -45,6 +45,7 @@ extension ShownLists {
 /// task list is until the user sorts it otherwise (`BoardSort.standard`): each task's title,
 /// who wrote and where, and where it stands. The archived ones last, folded away until asked
 /// for. Archiving the open task opens the next.
+// screen: bot-sessions
 struct BotSessions: View {
     let fleet: Fleet
     let groups: [BotGroup]

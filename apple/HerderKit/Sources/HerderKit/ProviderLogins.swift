@@ -224,6 +224,7 @@ final class LoginAdder {
 
 /// The hub's provider logins, each with its state, what is left of its limits, an Add button,
 /// and on each for owners Rename, a Fallback switch and Remove.
+// screen: hub-logins
 struct ProviderLoginsSection: View {
     let logins: HubLogins
     /// Whether this device's user owns the hub: only they rename a login or mark it fallback.
@@ -474,6 +475,7 @@ private struct ProviderLoginRow: View {
 
 /// The sheet that adds a login, in two steps: pick a provider and start, then sign in and paste
 /// the address the browser ended on.
+// screen: add-provider-login
 struct AddProviderLoginSheet: View {
     @Bindable var adder: LoginAdder
     @Environment(\.dismiss) private var dismiss

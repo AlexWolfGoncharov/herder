@@ -4,6 +4,7 @@ import SwiftUI
 /// A project's settings page: its name and icon, the permissions, account and setup command new
 /// sessions start with on each machine, where it is cloned and where it could be, and removing it
 /// from a machine. Each machine's owners change its settings; changes apply as they are made.
+// screen: project-settings
 struct ProjectSettingsPage: View {
     let fleet: Fleet
     let projectId: String
