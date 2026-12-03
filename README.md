@@ -1,6 +1,29 @@
+<div align="center">
+
+<img src="assets/icon/herder-rounded.svg" alt="herder" width="128" height="128">
+
 # herder
 
-**[herder.sh](https://herder.sh)**
+**Keep every coding agent working, on every machine you own.**
+
+Run Claude Code, Codex, Cursor and OpenCode across all your accounts and machines.<br>
+Watch and steer them from a terminal, your Mac, your iPhone, Slack or Telegram.
+
+[![ci](https://github.com/herder-sh/herder/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/herder-sh/herder/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/herder-sh/herder?color=9ece6a&labelColor=1a1b26)](https://github.com/herder-sh/herder/releases/latest)
+[![License](https://img.shields.io/github/license/herder-sh/herder?color=9ece6a&labelColor=1a1b26)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20iOS-9ece6a?labelColor=1a1b26)
+
+[Website](https://herder.sh) ·
+[Install](#install) ·
+[Releases](https://github.com/herder-sh/herder/releases) ·
+[iPhone app](https://apps.apple.com/app/id6819734090) ·
+[Scripting](crates/herder/README.md) ·
+[Hub](deploy/README.md)
+
+<img src="site/img/mac-hero-1440.webp" alt="The herder Mac app showing agent sessions across a fleet of machines" width="900">
+
+</div>
 
 herder runs coding agents (Claude Code, Codex, Cursor and OpenCode) across all your
 accounts and Linux machines. It drives each vendor's own unmodified CLI and never touches
@@ -10,6 +33,31 @@ and steer them from a terminal UI or the native apps for macOS, iOS and Linux, b
 Rust client core.
 
 **Status:** early. Releases ship, but expect rough edges and breaking changes before 1.0.
+
+## Features
+
+- **Never blocked by a usage limit.** When a session hits a limit, herder moves it to the
+  next account of that provider with room left, and the agent carries on where it stopped.
+- **One fleet, every machine.** Your Mac, Linux boxes and servers in one window: what each
+  runs, its load, its accounts and its provider CLIs.
+- **Agents that run agents.** A task's agent can start sub-agents, prompt them, wait for them
+  and answer their questions, and escalates to you only what it can't decide.
+- **Answer from your phone.** Allow, deny or answer an agent from the iPhone app, Slack or
+  Telegram, wherever you are.
+- **Nothing lost when a machine goes away.** The hub keeps every session, so another machine
+  can take a task over. It holds your secrets too, and agents never see them.
+- **Share machines, keep your keys.** Invite members to drive sessions; terminals, logins and
+  settings stay with the owners. Login tokens stay where the vendor's CLI keeps them.
+
+<p align="center">
+  <img src="site/img/tui-session-1600.webp" alt="The herder terminal UI driving an agent session" width="800">
+</p>
+
+<p align="center">
+  <img src="site/img/ios-board-640.webp" alt="The herder iPhone app: the Board of tasks" width="240">
+  <img src="site/img/ios-session-640.webp" alt="The herder iPhone app: an agent session" width="240">
+  <img src="site/img/ios-request-640.webp" alt="The herder iPhone app: approving a tool call" width="240">
+</p>
 
 ## Install
 
@@ -162,7 +210,8 @@ cargo run -p herder -- --version
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) before opening a PR.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening a PR. To
+report a security issue, see [SECURITY.md](SECURITY.md).
 
 ## License
 
