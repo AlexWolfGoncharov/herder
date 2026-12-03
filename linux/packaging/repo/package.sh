@@ -27,6 +27,8 @@ install -m755 "$herder" "$dist/herder"
 install -m755 "$gtk" "$dist/herder-gtk"
 install -m644 "$data/LICENSE" "$data/sh.herder.Herder.desktop" "$data/sh.herder.Herder.svg" \
   "$data/sh.herder.Herder.metainfo.xml" "$dist/"
+install -m755 "$here/../restart-services.sh" "$dist/restart-services"
+install -m755 "$here/postinstall.sh" "$dist/"
 
 # A foreign architecture's binary can't run here; the install checks run it.
 if [ "$(uname -m)" = "$arch" ] && [ "$("$dist/herder" --version)" != "herder $version" ]; then

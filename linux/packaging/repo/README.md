@@ -3,11 +3,11 @@
 One package, `herder`, in three formats, served from herder's own signed repos at
 <https://herder.sh/pkgs>:
 
-| Repo                          | Distros                                 | Updates with        |
-| ----------------------------- | --------------------------------------- | ------------------- |
-| pacman `[herder]`, `arch/`    | Arch, Omarchy                           | `sudo pacman -Syu`  |
-| apt `stable main`, `apt/`     | Debian 13, Ubuntu 24.04 and newer       | `sudo apt upgrade`  |
-| rpm `herder.repo`, `rpm/`     | Fedora 42 and newer                     | `sudo dnf upgrade`  |
+| Repo                       | Distros                           | Updates with                                    |
+| -------------------------- | --------------------------------- | ----------------------------------------------- |
+| pacman `[herder]`, `arch/` | Arch, Omarchy                     | `sudo pacman -Syu`, `omarchy update` on Omarchy |
+| apt `stable main`, `apt/`  | Debian 13, Ubuntu 24.04 and newer | `sudo apt upgrade`                              |
+| rpm `herder.repo`, `rpm/`  | Fedora 42 and newer               | `sudo dnf upgrade`                              |
 
 The once-setup for each is in the [README](../../../README.md#from-your-distros-package-manager)
 and on herder.sh; `check-install.sh` runs exactly those commands.
@@ -19,6 +19,12 @@ and on herder.sh; `check-install.sh` runs exactly those commands.
 - `/usr/bin/herder-gtk`: the Linux app, built on Ubuntu 24.04 against gtk 4.14 and
   libadwaita 1.5 (the crate needs gtk >= 4.12, libadwaita >= 1.5).
 - The desktop entry, icon and AppStream metainfo from `linux/data`, and the licence.
+- `/usr/lib/herder/restart-services` (`../restart-services.sh`), which the package's
+  post-install and post-upgrade hook runs: for each user whose systemd user manager runs, it
+  try-restarts `herder.service`, `herder-hub.service` and the legacy `herder-vault.service`
+  when the unit runs `/usr/bin/herder`, so the services run the new version. Sessions run in
+  their own scopes and keep running. It never fails the transaction, and only prints the
+  command when the package manager runs inside the unit it would restart.
 
 Depends on gtk4 >= 4.12, libadwaita >= 1.5 and git. On x86_64 and aarch64. Older LTS releases
 are left out because they ship older GTK: Debian 12 has gtk 4.8 and libadwaita 1.2, Ubuntu
@@ -41,9 +47,11 @@ oldest of the supported releases, and everything newer runs the same binary.
    has no aarch64 image), runs `herder --version` and `herder-gtk --demo` under the broadway
    backend, then checks that a package and the repo metadata are each refused once a byte of
    them is changed.
-4. Once every check passes, the repo tree is attached to the GitHub Release as
-   `herder-pkgs-VERSION.tar`. The `pages` workflow, which deploys after each release, unpacks
-   the newest release's tree into `/pkgs` beside the site.
+4. Once every check passes, `release.yml` dispatches the `pages` workflow with its run, which
+   unpacks that run's tree into `/pkgs` beside the site, without waiting for the Mac app. The
+   tree is also attached to the GitHub Release as `herder-pkgs-VERSION.tar`; every later pages
+   deploy, including the one `release.yml` dispatches once the release is out, unpacks the
+   newest release's tree.
 
 The repos live in the releases, not in git or in a previous Pages deploy, so any site deploy
 rebuilds `/pkgs` as it was, and Pages holds one version's packages (about 140 MB of the 1 GB

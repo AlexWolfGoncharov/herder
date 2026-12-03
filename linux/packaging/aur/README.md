@@ -13,7 +13,7 @@ the same files as the packages of herder's own repos (`../repo`).
 Not on the AUR yet: AUR registration is closed, so the one-time setup below waits for it.
 Until then, Arch users install from the `[herder]` pacman repo (the root README).
 
-`PKGBUILD` and `.SRCINFO` here are the source of truth. On each `v*` tag (not prereleases) the
+`PKGBUILD`, `.SRCINFO` and `herder.install` here are the source of truth. On each `v*` tag (not prereleases) the
 `aur` job of `.github/workflows/release.yml`, after the GitHub Release is published, sets
 `pkgver` to the tag and `pkgrel=1`, updates the tarball's checksum and regenerates `.SRCINFO`
 in an Arch container, then pushes both to `ssh://aur@aur.archlinux.org/herder.git`. Without
@@ -31,8 +31,8 @@ herder service install   # run the daemon now and at every boot
 On Omarchy: menu → Install → AUR → `herder`. Then open herder from the launcher, or run
 `herder-gtk` (`herder-gtk --demo` opens the demo fleet).
 
-Update with the package manager (`yay -Syu`), then `herder service restart` so the daemon runs
-the new binary. `herder update` refuses to replace a binary under `/usr`, and the apps' update
+Update with the package manager (`yay -Syu`, or `omarchy update` on Omarchy). The upgrade restarts
+the herder services that run `/usr/bin/herder` (`../restart-services.sh`). `herder update` refuses to replace a binary under `/usr`, and the apps' update
 button does too. If `~/.local/bin/herder` from the install script is still there,
 `herder doctor` warns which of the two `herder` runs; remove it and rerun
 `herder service install` so the service runs `/usr/bin/herder`.
@@ -74,8 +74,8 @@ Host aur.archlinux.org
 EOF
 d=$(mktemp -d)
 git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/herder.git "$d"
-cp linux/packaging/aur/PKGBUILD linux/packaging/aur/.SRCINFO "$d/"
-git -C "$d" add PKGBUILD .SRCINFO
+cp linux/packaging/aur/PKGBUILD linux/packaging/aur/.SRCINFO linux/packaging/aur/herder.install "$d/"
+git -C "$d" add PKGBUILD .SRCINFO herder.install
 git -C "$d" commit -m "Add herder 0.27.2"
 git -C "$d" push origin master
 ```

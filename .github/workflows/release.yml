@@ -7,8 +7,9 @@ name: release
 # the Snap Store once the SNAPCRAFT_STORE_CREDENTIALS secret exists, and pushes the PKGBUILD to
 # the AUR once the AUR_SSH_PRIVATE_KEY secret exists. packages.yml builds the deb, rpm and
 # pacman packages and herder's signed repos, installs from them in each distro's container, and
-# the checked repo tree goes into the GitHub Release; the pages workflow then serves it at
-# herder.sh/pkgs. workflow_dispatch runs the same, without
+# pages serves the checked repo tree at herder.sh/pkgs as soon as they pass, without waiting for
+# the Mac app; the tree also goes into the GitHub Release. Once the release is out, pages
+# redeploys the site whatever the other jobs did. workflow_dispatch runs the same, without
 # publishing the GitHub Release. PRs that change this file or the app's release script run the
 # builds only, without the TestFlight upload; from a fork, which gets no secrets, the macOS app
 # is signed ad hoc.
@@ -177,7 +178,7 @@ jobs:
   # The release goes out without the Flatpak if these fail: publish only attaches it.
   flatpak-sources:
     name: generate the Flatpak's cargo sources
-    # Never fails the run: the pages workflow refreshes the site only after a green release.
+    # Never fails the run.
     continue-on-error: true
     runs-on: ubuntu-24.04
     steps:
@@ -193,7 +194,7 @@ jobs:
 
   flatpak:
     name: build the Flatpak
-    # Never fails the run: the pages workflow refreshes the site only after a green release.
+    # Never fails the run.
     continue-on-error: true
     needs: flatpak-sources
     runs-on: ubuntu-24.04
@@ -299,6 +300,21 @@ jobs:
     permissions:
       contents: write
 
+  # Serves the checked repos at herder.sh/pkgs as soon as they install, before the Mac app is
+  # built. A prerelease never reaches the repos.
+  pkgs-pages:
+    name: serve the repos at herder.sh/pkgs
+    needs: packages
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Deploy pages with this run's repos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f pkgs-run="$GITHUB_RUN_ID"
+
   publish:
     name: publish
     needs: [build, macos, flatpak, snap, packages]
@@ -330,6 +346,22 @@ jobs:
             --generate-notes \
             $prerelease
 
+  # Points the site's Mac download and version at the new release, and serves its repos (or
+  # the previous release's, if this one's failed), whether or not the AUR or the Snap Store
+  # jobs pass.
+  pages:
+    name: redeploy herder.sh
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Deploy pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   aur:
     name: update the AUR package
     needs: publish
@@ -357,7 +389,7 @@ jobs:
               pacman -Syu --noconfirm --needed pacman-contrib >/dev/null
               useradd -m builder
               install -d -o builder /home/builder/aur
-              install -o builder /aur/PKGBUILD /home/builder/aur/
+              install -o builder /aur/PKGBUILD /aur/herder.install /home/builder/aur/
               cd /home/builder/aur
               sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
               su builder -c "updpkgsums && makepkg --printsrcinfo > .SRCINFO"
@@ -378,10 +410,10 @@ jobs:
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
           repo=$(mktemp -d)
           git clone ssh://aur@aur.archlinux.org/herder.git "$repo"
-          cp linux/packaging/aur/PKGBUILD linux/packaging/aur/.SRCINFO "$repo/"
+          cp linux/packaging/aur/PKGBUILD linux/packaging/aur/.SRCINFO linux/packaging/aur/herder.install "$repo/"
           cd "$repo"
           git symbolic-ref HEAD refs/heads/master
-          git add PKGBUILD .SRCINFO
+          git add PKGBUILD .SRCINFO herder.install
           if git diff --cached --quiet; then
             echo "::notice::the AUR package already is $GITHUB_REF_NAME"
             exit 0
