@@ -90,6 +90,59 @@ pub enum RequestKind {
     },
 }
 
+/// How a task list orders its tasks, as the Mac's sort menu picks it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    /// By last activity, a section a day.
+    Recent,
+    /// By creation, a section a day: a task keeps its place while its sessions work.
+    #[default]
+    Created,
+    /// A section a project, each newest created first.
+    Project,
+    /// By title, in one section.
+    Name,
+}
+
+impl Sort {
+    /// The Board's choices.
+    pub const BOARD: [Sort; 3] = [Sort::Recent, Sort::Created, Sort::Project];
+    /// A project's list's and Chats' choices.
+    pub const SESSIONS: [Sort; 3] = [Sort::Recent, Sort::Created, Sort::Name];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Sort::Recent => "Recent",
+            Sort::Created => "Created",
+            Sort::Project => "Project",
+            Sort::Name => "Name",
+        }
+    }
+
+    /// The sort titled `title`, as it is kept.
+    pub fn named(title: &str) -> Option<Sort> {
+        [Sort::Recent, Sort::Created, Sort::Project, Sort::Name]
+            .into_iter()
+            .find(|sort| sort.title() == title)
+    }
+}
+
+/// When a session was created, from its ULID: its first ten characters are milliseconds
+/// since 1970 in Crockford's base 32. `None` for an id that is not a ULID.
+pub fn created(id: &SessionId) -> Option<Timestamp> {
+    const DIGITS: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let id = id.as_str();
+    if id.len() != 26 {
+        return None;
+    }
+    let mut millis: i64 = 0;
+    for c in id[..10].chars() {
+        let digit = DIGITS.find(c.to_ascii_uppercase())?;
+        millis = millis.checked_mul(32)?.checked_add(digit as i64)?;
+    }
+    Timestamp::from_millisecond(millis).ok()
+}
+
 /// A task's row: a session and the agents of its task tree under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
@@ -107,6 +160,8 @@ pub struct Task {
     pub machine: String,
     /// Its last event, for its age and its day.
     pub at: Option<Timestamp>,
+    /// When it was created, as its id says.
+    pub created: Option<Timestamp>,
     pub children: Vec<Task>,
 }
 
@@ -134,7 +189,8 @@ impl Task {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {
     pub requests: Vec<Request>,
-    /// Sections by day, newest first: a heading and its tasks.
+    /// Sections as the sort makes them: a heading and its tasks. A day each, newest first;
+    /// a project each, by name; or one untitled.
     pub days: Vec<(String, Vec<Task>)>,
     pub archived: Vec<Task>,
 }
@@ -194,6 +250,56 @@ pub fn fleet_status(machines: &[Machine]) -> String {
         total if connected == total => format!("All {total} machines connected"),
         total => format!("{connected} of {total} machines connected"),
     }
+}
+
+/// The machines that run sessions, are offline, and had work open on them, with how many
+/// sessions wait on each: a hub, one connecting, or one asleep with nothing open, say nothing.
+pub fn stalled(machines: &[Machine]) -> Vec<(&Machine, usize)> {
+    machines
+        .iter()
+        .filter(|m| {
+            m.hosts.is_empty()
+                && m.hub.is_none()
+                && matches!(m.connection, ConnectionState::Disconnected { .. })
+        })
+        .map(|m| {
+            let open = m
+                .sessions
+                .iter()
+                .filter(|head| head.host_id.as_ref().is_none_or(|host| *host == m.host_id))
+                .filter(|head| {
+                    matches!(
+                        head.status,
+                        SessionStatus::Running
+                            | SessionStatus::WaitingForCapacity
+                            | SessionStatus::NeedsYou
+                    )
+                })
+                .count();
+            (m, open)
+        })
+        .filter(|(_, open)| *open > 0)
+        .collect()
+}
+
+/// "devbox is offline · 2 sessions wait on it", or `None` when no open work waits.
+pub fn stalled_line(machines: &[Machine]) -> Option<String> {
+    let stalled = stalled(machines);
+    let (first, _) = stalled.first()?;
+    let work: usize = stalled.iter().map(|(_, open)| open).sum();
+    let sessions = if work == 1 {
+        "1 session waits".to_owned()
+    } else {
+        format!("{work} sessions wait")
+    };
+    Some(if stalled.len() == 1 {
+        format!("{} is offline · {sessions} on it", first.name)
+    } else {
+        format!(
+            "{} machines are offline · {sessions} on them",
+            stalled.len()
+        )
+    })
 }
 
 /// How long ago `at` was, as a row says it: `now`, `4m`, `3h`, `2d`, `5w`.
@@ -328,9 +434,16 @@ impl Lists<'_> {
         requests
     }
 
-    /// The tasks of `section` whose title, branch, project or machine has `query`, by day of
-    /// last activity in the local time zone, and the archived ones apart.
-    pub fn view(&self, section: &Section, query: &str, day: impl Fn(Timestamp) -> String) -> View {
+    /// The tasks of `section` whose title, branch, project or machine has `query`, in
+    /// sections as `sort` makes them, days in the local time zone, and the archived ones
+    /// apart, newest created first.
+    pub fn view(
+        &self,
+        section: &Section,
+        query: &str,
+        sort: Sort,
+        day: impl Fn(Timestamp) -> String,
+    ) -> View {
         let query = query.trim().to_lowercase();
         let listed = keys(self.machines);
         let mut tasks: Vec<Task> = Vec::new();
@@ -346,16 +459,47 @@ impl Lists<'_> {
             tasks.push(self.task(machine, head));
         }
         tasks.retain(|task| query.is_empty() || matches(task, &query));
-        tasks.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.title.cmp(&b.title)));
-        let (archived, live): (Vec<Task>, Vec<Task>) = tasks
+        newest(&mut tasks, |task| task.created);
+        let (archived, mut live): (Vec<Task>, Vec<Task>) = tasks
             .into_iter()
             .partition(|task| task.status == SessionStatus::Archived);
         let mut days: Vec<(String, Vec<Task>)> = Vec::new();
-        for task in live {
-            let heading = task.at.map(&day).unwrap_or_else(|| "Earlier".to_owned());
-            match days.last_mut() {
-                Some((last, tasks)) if *last == heading => tasks.push(task),
-                _ => days.push((heading, vec![task])),
+        match sort {
+            Sort::Recent | Sort::Created => {
+                let at = |task: &Task| {
+                    if sort == Sort::Recent {
+                        task.at
+                    } else {
+                        task.created
+                    }
+                };
+                newest(&mut live, at);
+                for task in live {
+                    let heading = at(&task).map(&day).unwrap_or_else(|| "Earlier".to_owned());
+                    match days.last_mut() {
+                        Some((last, tasks)) if *last == heading => tasks.push(task),
+                        _ => days.push((heading, vec![task])),
+                    }
+                }
+            }
+            Sort::Project => {
+                for task in live {
+                    let heading = task
+                        .project
+                        .clone()
+                        .unwrap_or_else(|| "No project yet".to_owned());
+                    match days.iter_mut().find(|(title, _)| *title == heading) {
+                        Some((_, tasks)) => tasks.push(task),
+                        None => days.push((heading, vec![task])),
+                    }
+                }
+                days.sort_by_key(|(title, _)| title.to_lowercase());
+            }
+            Sort::Name => {
+                live.sort_by_key(|task| task.title.to_lowercase());
+                if !live.is_empty() {
+                    days.push((String::new(), live));
+                }
             }
         }
         let mut requests = self.requests(section);
@@ -485,6 +629,7 @@ impl Lists<'_> {
             branch: session.map(|s| s.branch.clone()).unwrap_or_default(),
             machine: self.place(machine, head),
             at: session.and_then(|session| session.last_at),
+            created: created(&key.session_id),
             children,
             key,
         }
@@ -614,6 +759,16 @@ impl Lists<'_> {
             .find(|project| project.project_id == *id)
             .map_or_else(|| id.to_string(), |project| project.name.clone())
     }
+}
+
+/// `tasks` newest first by `at`; ties, and tasks without one, newest created first: session
+/// ids are ULIDs, which sort by creation time.
+fn newest(tasks: &mut [Task], at: impl Fn(&Task) -> Option<Timestamp>) {
+    tasks.sort_by(|a, b| {
+        at(b).cmp(&at(a)).then_with(|| {
+            (&b.key.session_id, &b.key.host_id).cmp(&(&a.key.session_id, &a.key.host_id))
+        })
+    });
 }
 
 fn matches(task: &Task, query: &str) -> bool {
@@ -891,7 +1046,7 @@ pub mod tests {
             machines: &machines,
             sessions: &sessions,
         };
-        let view = lists.view(&Section::Board, "", |_| "Today".to_owned());
+        let view = lists.view(&Section::Board, "", Sort::Recent, |_| "Today".to_owned());
         assert_eq!(titles(&view), ["Title of s1"]);
         let task = &view.days[0].1[0];
         assert_eq!(task.children.len(), 1);
@@ -970,11 +1125,14 @@ pub mod tests {
                 .is_empty()
         );
         // Kept out of the project; the waiting one reaches the Board.
-        let api = lists.view(&Section::Project(ProjectId::new("p-api")), "", |_| {
-            "Today".to_owned()
-        });
+        let api = lists.view(
+            &Section::Project(ProjectId::new("p-api")),
+            "",
+            Sort::default(),
+            |_| "Today".to_owned(),
+        );
         assert!(!titles(&api).contains(&"Title of b1".to_owned()));
-        let board = lists.view(&Section::Board, "", |_| "Today".to_owned());
+        let board = lists.view(&Section::Board, "", Sort::default(), |_| "Today".to_owned());
         assert!(titles(&board).contains(&"Title of b2".to_owned()));
         assert!(!titles(&board).contains(&"Title of b1".to_owned()));
         let sidebar = lists.bots();
@@ -992,11 +1150,14 @@ pub mod tests {
             machines: &machines,
             sessions: &sessions,
         };
-        let chats = lists.view(&Section::Chats, "", |_| "Today".to_owned());
+        let chats = lists.view(&Section::Chats, "", Sort::Recent, |_| "Today".to_owned());
         assert_eq!(titles(&chats), ["Title of s3"]);
-        let web = lists.view(&Section::Project(ProjectId::new("p-web")), "", |_| {
-            "Today".to_owned()
-        });
+        let web = lists.view(
+            &Section::Project(ProjectId::new("p-web")),
+            "",
+            Sort::Recent,
+            |_| "Today".to_owned(),
+        );
         assert!(web.days.is_empty() && web.archived.is_empty());
         let projects = lists.projects();
         let names: Vec<_> = projects.iter().map(|p| p.name.as_str()).collect();
@@ -1020,9 +1181,13 @@ pub mod tests {
         ));
         assert_eq!(lists.counts(&Section::Board), (1, 1));
         // A child's title finds its tree.
-        let found = lists.view(&Section::Board, "TESTS", |_| "Today".to_owned());
+        let found = lists.view(&Section::Board, "TESTS", Sort::Recent, |_| {
+            "Today".to_owned()
+        });
         assert_eq!(titles(&found), ["Title of s1"]);
-        let none = lists.view(&Section::Board, "nothing", |_| "Today".to_owned());
+        let none = lists.view(&Section::Board, "nothing", Sort::Recent, |_| {
+            "Today".to_owned()
+        });
         assert!(titles(&none).is_empty());
         assert!(none.requests.is_empty());
     }
@@ -1071,5 +1236,82 @@ pub mod tests {
         ));
         assert_eq!(activity(&session), "Done. The tests pass.");
         let _ = pr(1, PrState::Open, CiStatus::Passing);
+    }
+
+    #[test]
+    fn a_ulid_says_when_its_session_was_created() {
+        let at = super::created(&SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV")).expect("a ULID");
+        assert_eq!(at.as_millisecond(), 1_469_922_850_259);
+        assert_eq!(super::created(&SessionId::new("s1")), None);
+    }
+
+    #[test]
+    fn each_sort_makes_its_sections() {
+        let (mut machines, sessions) = fleet();
+        let older = SessionHead {
+            chat: true,
+            title: Some("Alpha".to_owned()),
+            ..head("01ARZ3NDEKTSV4RRFFQ69G5FAV", None)
+        };
+        let newer = SessionHead {
+            chat: true,
+            title: Some("Zulu".to_owned()),
+            ..head("01JARZ3NDEKTSV4RRFFQ69G5FA", None)
+        };
+        machines[0].sessions.extend([older, newer]);
+        let lists = Lists {
+            machines: &machines,
+            sessions: &sessions,
+        };
+        let day = |at: Timestamp| at.as_second().to_string();
+        let created = lists.view(&Section::Chats, "", Sort::Created, day);
+        // Newest created first, a section a day; one without a ULID is Earlier.
+        let headings: Vec<&str> = created.days.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(headings.len(), 3, "{headings:?}");
+        assert_eq!(created.days[0].1[0].title, "Zulu");
+        assert_eq!(created.days[2].0, "Earlier");
+        let named = lists.view(&Section::Chats, "", Sort::Name, day);
+        assert_eq!(named.days.len(), 1);
+        assert_eq!(named.days[0].0, "");
+        let titles: Vec<&str> = named.days[0].1.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["Alpha", "Title of s3", "Zulu"]);
+        let projects = lists.view(&Section::Board, "", Sort::Project, day);
+        let headings: Vec<&str> = projects.days.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(headings, ["api"]);
+        assert_eq!(Sort::named("Name"), Some(Sort::Name));
+        assert_eq!(Sort::default(), Sort::Created);
+    }
+
+    #[test]
+    fn stalled_work_names_offline_machines_with_open_work() {
+        let (mut machines, _) = fleet();
+        assert_eq!(stalled_line(&machines), None);
+        let offline = ConnectionState::Disconnected {
+            error: "gone".to_owned(),
+        };
+        machines[0].connection = offline.clone();
+        // box runs s2.
+        assert_eq!(
+            stalled_line(&machines).as_deref(),
+            Some("box is offline · 1 session waits on it")
+        );
+        machines[0].sessions[0].status = SessionStatus::NeedsYou;
+        assert_eq!(
+            stalled_line(&machines).as_deref(),
+            Some("box is offline · 2 sessions wait on it")
+        );
+        // nas has only an archived session; a hub says nothing.
+        machines[1].connection = offline.clone();
+        machines[2].connection = offline.clone();
+        machines[2].sessions[0].status = SessionStatus::Running;
+        assert_eq!(
+            stalled_line(&machines).as_deref(),
+            Some("box is offline · 2 sessions wait on it")
+        );
+        machines[1].sessions[0].status = SessionStatus::Running;
+        assert_eq!(
+            stalled_line(&machines).as_deref(),
+            Some("2 machines are offline · 3 sessions wait on them")
+        );
     }
 }

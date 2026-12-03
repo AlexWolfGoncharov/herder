@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 use herder_client_core::{ConnectionState, Machine, SessionUpdate};
 use herder_protocol::{
     Answer, ApprovalDecision, BotId, BotKind, CommandBody, CommandResult, Event, HostId, ProjectId,
@@ -19,13 +19,14 @@ use herder_protocol::{
 
 use crate::hub::HubPage;
 use crate::integrations::{self, IntegrationsPage};
-use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Task};
+use crate::lists::{self, Lists, Request, RequestKind, Section, SessionKey, Sort, Task};
 use crate::machines::MachineOps;
 use crate::project_settings::{self, ProjectSettings};
 use crate::session::Session;
 use crate::session_view::{Sender, SessionView};
 use crate::shortcuts::{self, Keymap};
 use crate::skills::SkillsPage;
+use crate::splash::Splash;
 
 /// How long the lists wait to redraw after a change, so a burst redraws once.
 const REDRAW: Duration = Duration::from_millis(120);
@@ -38,6 +39,8 @@ pub struct MainWindow {
     toasts: adw::ToastOverlay,
     /// `shell`, or `welcome` on a device with no machines.
     outer: gtk::Stack,
+    splash: Splash,
+    demo_banner: adw::Banner,
     shell: adw::OverlaySplitView,
     /// `tasks`, the list and the session; or `hub`.
     main: gtk::Stack,
@@ -51,6 +54,7 @@ pub struct MainWindow {
     chats_badge: gtk::Label,
     bots_badge: gtk::Label,
     machines_badge: gtk::Label,
+    footer: gtk::Button,
     footer_dots: gtk::Box,
     footer_label: gtk::Label,
     list_page: adw::NavigationPage,
@@ -60,6 +64,8 @@ pub struct MainWindow {
     /// Bots' header buttons: the bots' settings, and adding one.
     bot_settings: gtk::Button,
     add_bot: gtk::Button,
+    /// The list's sort menu; none on Hub and Integrations.
+    sort_button: gtk::MenuButton,
     search: gtk::SearchEntry,
     list: gtk::Box,
     /// `list`, `empty` or `error`.
@@ -90,6 +96,11 @@ struct State {
     projects: Vec<ProjectId>,
     /// The bots the sidebar lists under Bots, in row order, with their names.
     bots: Vec<(HostId, BotId, String)>,
+    /// How the Board, and a project's list and Chats, are sorted.
+    board_sort: Sort,
+    sessions_sort: Sort,
+    /// Where the sorts are kept across launches; none in the tests.
+    sorts_file: Option<std::path::PathBuf>,
     /// The task trees whose agents show.
     unfolded: HashSet<SessionKey>,
     archived_open: bool,
@@ -145,14 +156,19 @@ impl MainWindow {
         workspace.append(&skills_row);
         let projects = nav_list();
         let footer_dots = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let footer_label = gtk::Label::builder().xalign(0.0).build();
+        let footer_label = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .build();
         footer_label.add_css_class("meta");
         let footer_content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         footer_content.append(&footer_dots);
         footer_content.append(&footer_label);
+        // The stalled-work line: shown only while open work waits on an offline machine.
         let footer = gtk::Button::builder()
             .child(&footer_content)
-            .tooltip_text("Hub")
+            .visible(false)
             .build();
         footer.add_css_class("flat");
         footer.add_css_class("machines-footer");
@@ -267,6 +283,11 @@ impl MainWindow {
             .build();
         bot_settings.add_css_class("flat");
         list_header.pack_end(&bot_settings);
+        let sort_button = gtk::MenuButton::builder()
+            .icon_name("view-sort-descending-symbolic")
+            .build();
+        sort_button.add_css_class("flat");
+        list_header.pack_end(&sort_button);
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search sessions, branches, projects")
             .build();
@@ -357,7 +378,18 @@ impl MainWindow {
         outer.add_named(&shell, Some("shell"));
         outer.add_named(&welcome, Some("welcome"));
         outer.set_visible_child_name("shell");
-        toasts.set_child(Some(&outer));
+        let splash = Splash::new();
+        let splashed = gtk::Overlay::builder().child(&outer).vexpand(true).build();
+        splashed.add_overlay(splash.widget());
+        let demo_banner = adw::Banner::builder()
+            .title("Demo")
+            .button_label("Leave demo")
+            .revealed(false)
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&demo_banner);
+        content.append(&splashed);
+        toasts.set_child(Some(&content));
 
         let window = adw::ApplicationWindow::builder()
             .title("herder")
@@ -389,6 +421,8 @@ impl MainWindow {
             window,
             toasts,
             outer,
+            splash,
+            demo_banner,
             shell,
             main,
             split,
@@ -400,6 +434,7 @@ impl MainWindow {
             chats_badge,
             bots_badge,
             machines_badge,
+            footer: footer.clone(),
             footer_dots,
             footer_label,
             list_page,
@@ -408,6 +443,7 @@ impl MainWindow {
             add_session,
             bot_settings,
             add_bot,
+            sort_button,
             search,
             list,
             list_stack,
@@ -477,7 +513,7 @@ impl MainWindow {
             }
         });
         let picked = this.clone();
-        footer.connect_clicked(move |_| picked.pick(Section::Hub));
+        footer.connect_clicked(move |_| picked.open_stalled());
         let searched = this.clone();
         this.search
             .connect_search_changed(move |_| searched.show_lists());
@@ -488,6 +524,31 @@ impl MainWindow {
         narrow.connect_apply(move |_| compact.session_view.set_compact(true));
         let wide = this.clone();
         narrow.connect_unapply(move |_| wide.session_view.set_compact(false));
+        if app.is_some() {
+            let file = glib::user_config_dir().join("herder-gtk").join("lists.ini");
+            let (board, sessions) = load_sorts(&file);
+            let mut state = this.state.borrow_mut();
+            state.board_sort = board;
+            state.sessions_sort = sessions;
+            state.sorts_file = Some(file);
+        }
+        let sorter = this.clone();
+        let sort = gtk::gio::SimpleAction::new_stateful(
+            "sort",
+            Some(glib::VariantTy::STRING),
+            &Sort::default().title().to_variant(),
+        );
+        sort.connect_activate(move |action, value| {
+            let Some(sort) = value
+                .and_then(|value| value.get::<String>())
+                .and_then(|title| Sort::named(&title))
+            else {
+                return;
+            };
+            action.set_state(&sort.title().to_variant());
+            sorter.set_sort(sort);
+        });
+        this.window.add_action(&sort);
         let creator = this.clone();
         let action = gtk::gio::SimpleAction::new("new-session", None);
         action.connect_activate(move |_, _| creator.new_session());
@@ -592,6 +653,55 @@ impl MainWindow {
         });
         settings.dialog().present(Some(&self.window));
         self.state.borrow_mut().project_settings = Some(settings);
+    }
+
+    /// Marks the window as the demo's, with the band that says so and closes it.
+    // screen: demo-banner
+    pub fn set_demo(&self) {
+        self.demo_banner.set_revealed(true);
+        let window = self.window.clone();
+        self.demo_banner
+            .connect_button_clicked(move |_| window.close());
+    }
+
+    /// Shows the launch splash, before the client lists the machines, until they have
+    /// answered or the Board has sessions.
+    pub fn show_splash(&self) {
+        self.splash.show();
+    }
+
+    /// Hides the splash: the profile could not be opened, which says why.
+    pub fn hide_splash(&self) {
+        self.splash.hide();
+    }
+
+    /// Hides the splash once there is something to show: a machine connected, none still
+    /// connecting, or the Board lists a task.
+    fn hide_splash_when_ready(&self) {
+        if !self.splash.shown() {
+            return;
+        }
+        let ready = {
+            let state = self.state.borrow();
+            let machines = &state.machines;
+            let opened = machines
+                .iter()
+                .any(|m| m.connection == ConnectionState::Connected)
+                || !machines
+                    .iter()
+                    .any(|m| m.connection == ConnectionState::Connecting);
+            opened || {
+                let lists = Lists {
+                    machines,
+                    sessions: &state.sessions,
+                };
+                let board = lists.view(&Section::Board, "", Sort::default(), |_| String::new());
+                !board.days.is_empty() || !board.requests.is_empty()
+            }
+        };
+        if ready {
+            self.splash.hide();
+        }
     }
 
     /// Signs this device in from a herder:// link opened with the app.
@@ -759,6 +869,23 @@ impl MainWindow {
             .collect();
         recent.sort();
         recent.dedup();
+        // A child's agents act for its primary's user.
+        let parent = machine
+            .sessions
+            .iter()
+            .find(|head| head.session_id == key.session_id)
+            .and_then(|head| head.parent.clone());
+        let acts_for = match parent {
+            Some(parent) => state
+                .sessions
+                .get(&SessionKey {
+                    host_id: key.host_id.clone(),
+                    session_id: parent,
+                })
+                .and_then(|parent| parent.acts_for.clone()),
+            None => session.acts_for.clone(),
+        };
+        self.session_view.set_acts_for(acts_for);
         self.session_view
             .show(key, session, machine, &state.machines, recent, latest);
         true
@@ -868,6 +995,7 @@ impl MainWindow {
             self.state.borrow_mut().opening = None;
             self.open(&key);
         }
+        self.hide_splash_when_ready();
         self.hub.show(machines);
         // Welcome, as on the Mac, on a device with no machines.
         self.outer.set_visible_child_name(if machines.is_empty() {
@@ -948,6 +1076,13 @@ impl MainWindow {
             sessions: &state.sessions,
         };
         let section = state.section.clone();
+        let sort = match section {
+            Section::Board => Some((state.board_sort, &Sort::BOARD)),
+            Section::Chats | Section::Project(_) => Some((state.sessions_sort, &Sort::SESSIONS)),
+            Section::Bots(_) | Section::Hub | Section::Integrations | Section::Skills => None,
+        };
+        self.show_sort(sort);
+        let sort = sort.map_or_else(Sort::default, |(sort, _)| sort);
         let title = match &section {
             Section::Board => "Board".to_owned(),
             Section::Chats => "Chats".to_owned(),
@@ -995,7 +1130,7 @@ impl MainWindow {
                 self.bot_name(host_id, bot_id)
             })
         } else {
-            lists.view(&section, &self.search.text(), day)
+            lists.view(&section, &self.search.text(), sort, day)
         };
         let open = self.session_view.key();
         let unfolded = state.unfolded.clone();
@@ -1047,7 +1182,9 @@ impl MainWindow {
             }
         }
         for (day, tasks) in &view.days {
-            self.list.append(&heading(day));
+            if !day.is_empty() {
+                self.list.append(&heading(day));
+            }
             self.list
                 .append(&self.task_card(tasks, now, open.as_ref(), &unfolded, false));
         }
@@ -1082,6 +1219,49 @@ impl MainWindow {
         }
     }
 
+    /// The list's sort menu, `sort` and its choices, ticked; hidden for none.
+    // screen: board-sort
+    fn show_sort(&self, sort: Option<(Sort, &[Sort; 3])>) {
+        self.sort_button.set_visible(sort.is_some());
+        let Some((sort, choices)) = sort else {
+            return;
+        };
+        let menu = gio::Menu::new();
+        let section = gio::Menu::new();
+        for choice in choices {
+            section.append(
+                Some(choice.title()),
+                Some(&gio::Action::print_detailed_name(
+                    "win.sort",
+                    Some(&choice.title().to_variant()),
+                )),
+            );
+        }
+        menu.append_section(Some("Sort By"), &section);
+        self.sort_button.set_menu_model(Some(&menu));
+        self.sort_button
+            .set_tooltip_text(Some(&format!("Sort the list: {}", sort.title())));
+        if let Some(action) = self.window.lookup_action("sort") {
+            action.change_state(&sort.title().to_variant());
+        }
+    }
+
+    /// Sorts the list shown by `sort`, and keeps it for next time.
+    fn set_sort(&self, sort: Sort) {
+        {
+            let mut state = self.state.borrow_mut();
+            match state.section {
+                Section::Board => state.board_sort = sort,
+                Section::Chats | Section::Project(_) => state.sessions_sort = sort,
+                Section::Bots(_) | Section::Hub | Section::Integrations | Section::Skills => return,
+            }
+            if let Some(file) = &state.sorts_file {
+                save_sorts(file, state.board_sort, state.sessions_sort);
+            }
+        }
+        self.show_lists();
+    }
+
     /// Redraws the sidebar's counts, projects and machines.
     // screen: sidebar
     fn show_sidebar(&self) {
@@ -1113,8 +1293,6 @@ impl MainWindow {
         let projects = lists.projects();
         let ids: Vec<ProjectId> = projects.iter().map(|p| p.project_id.clone()).collect();
         let changed = ids != state.projects;
-        let footer = footer_text(&state.machines);
-        let machines = state.machines.clone();
         drop(state);
         if bots_changed {
             self.bots.remove_all();
@@ -1144,21 +1322,40 @@ impl MainWindow {
                 set_badge(&badge, (project.waiting, project.running));
             }
         }
+        self.show_stalled_work();
+    }
+
+    /// The one thing the sidebar says about the machines: that open work waits on one that is
+    /// offline; nothing while all is well. It opens that machine's page, or Hub for several.
+    // screen: stalled-work
+    fn show_stalled_work(&self) {
+        let line = lists::stalled_line(&self.state.borrow().machines);
         while let Some(child) = self.footer_dots.first_child() {
             self.footer_dots.remove(&child);
         }
-        for machine in &machines {
-            let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
-            dot.add_css_class("dot");
-            dot.add_css_class(connection_class(&machine.connection));
-            dot.set_tooltip_text(Some(&format!(
-                "{} · {}",
-                machine.name,
-                lists::connection(&machine.connection)
-            )));
-            self.footer_dots.append(&dot);
+        let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
+        dot.add_css_class("dot");
+        dot.add_css_class("offline");
+        self.footer_dots.append(&dot);
+        self.footer_label
+            .set_label(line.as_deref().unwrap_or_default());
+        self.footer.set_tooltip_text(line.as_deref());
+        self.footer.set_visible(line.is_some());
+    }
+
+    /// Opens the offline machine the stalled-work line names, or Hub when it names several.
+    fn open_stalled(&self) {
+        let host = {
+            let state = self.state.borrow();
+            match lists::stalled(&state.machines).as_slice() {
+                [(machine, _)] => Some(machine.host_id.clone()),
+                _ => None,
+            }
+        };
+        self.pick(Section::Hub);
+        if let Some(host) = host {
+            self.hub.open(&host);
         }
-        self.footer_label.set_label(&footer);
     }
 
     /// A bot's name as its machine has it, once Integrations listed its bots; else its id.
@@ -1534,21 +1731,31 @@ fn new_to_herder(window: &adw::ApplicationWindow) {
     dialog.present(Some(window));
 }
 
-/// What the sidebar's foot says of the machines.
-fn footer_text(machines: &[Machine]) -> String {
-    let offline = machines
-        .iter()
-        .filter(|m| matches!(m.connection, ConnectionState::Disconnected { .. }))
-        .count();
-    let count = match machines.len() {
-        1 => "1 machine".to_owned(),
-        n => format!("{n} machines"),
-    };
-    if offline > 0 {
-        format!("{count} · {offline} offline")
-    } else {
-        count
+/// The sorts kept in `file`: the Board's, and a project's list's and Chats'; each the
+/// default when not kept.
+fn load_sorts(file: &std::path::Path) -> (Sort, Sort) {
+    let keys = glib::KeyFile::new();
+    if keys.load_from_file(file, glib::KeyFileFlags::NONE).is_err() {
+        return (Sort::default(), Sort::default());
     }
+    let sort = |key: &str| {
+        keys.string("lists", key)
+            .ok()
+            .and_then(|title| Sort::named(&title))
+            .unwrap_or_default()
+    };
+    (sort("board-sort"), sort("sessions-sort"))
+}
+
+/// Keeps the sorts in `file`; a failure only forgets them.
+fn save_sorts(file: &std::path::Path, board: Sort, sessions: Sort) {
+    let keys = glib::KeyFile::new();
+    keys.set_string("lists", "board-sort", board.title());
+    keys.set_string("lists", "sessions-sort", sessions.title());
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = keys.save_to_file(file);
 }
 
 /// A connection's style class, for its dot.
@@ -2043,6 +2250,68 @@ impl MainWindow {
             .expect("the project's settings")
     }
 
+    /// Picks `sort` from the list's sort menu.
+    #[cfg(test)]
+    pub fn sort_for_test(&self, sort: Sort) {
+        WidgetExt::activate_action(&self.window, "win.sort", Some(&sort.title().to_variant()))
+            .expect("the sort action");
+    }
+
+    /// The sort menu's tooltip, when it shows.
+    #[cfg(test)]
+    pub fn sort_menu(&self) -> Option<String> {
+        self.sort_button.get_visible().then(|| {
+            self.sort_button
+                .tooltip_text()
+                .unwrap_or_default()
+                .to_string()
+        })
+    }
+
+    /// Opens the sort menu, for its screenshot.
+    #[cfg(test)]
+    pub fn open_sort_menu(&self) {
+        self.sort_button.popup();
+    }
+
+    /// The sort menu's popover.
+    #[cfg(test)]
+    pub fn sort_popover(&self) -> gtk::Popover {
+        self.sort_button.popover().expect("the sort menu")
+    }
+
+    /// The stalled-work line, when it shows.
+    #[cfg(test)]
+    pub fn stalled_work(&self) -> Option<String> {
+        self.footer
+            .get_visible()
+            .then(|| self.footer_label.label().to_string())
+    }
+
+    /// Clicks the stalled-work line.
+    #[cfg(test)]
+    pub fn open_stalled_work(&self) {
+        self.footer.emit_clicked();
+    }
+
+    /// What the window's main area shows: `tasks`, `hub` or `integrations`.
+    #[cfg(test)]
+    pub fn main_shown(&self) -> Option<String> {
+        self.main.visible_child_name().map(|name| name.to_string())
+    }
+
+    /// Whether the demo's band shows, and whether the splash does.
+    #[cfg(test)]
+    pub fn banners(&self) -> (bool, bool) {
+        (self.demo_banner.is_revealed(), self.splash.shown())
+    }
+
+    /// Clicks the demo band's Leave demo.
+    #[cfg(test)]
+    pub fn leave_demo(&self) {
+        self.demo_banner.emit_by_name::<()>("button-clicked", &[]);
+    }
+
     /// Whether the window shows Welcome rather than the fleet.
     pub fn shows_welcome(&self) -> bool {
         self.outer.visible_child_name().as_deref() == Some("welcome")
@@ -2289,7 +2558,6 @@ mod tests {
                 "1",
                 "W",
                 "web",
-                "3 machines"
             ]
         );
         assert_eq!(
@@ -2471,14 +2739,85 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_footer_counts_machines_and_those_offline() {
+    /// The Board sorted by creation by default; its menu re-sorts it, a project's list and
+    /// Chats keep a sort of their own, and Hub has none.
+    #[gtk::test]
+    fn the_sort_menu_orders_each_list() {
+        let (window, _) = open();
+        show_fleet(&window);
+        assert_eq!(
+            window.sort_menu().as_deref(),
+            Some("Sort the list: Created")
+        );
+        window.sort_for_test(Sort::Project);
+        assert_eq!(
+            window.sort_menu().as_deref(),
+            Some("Sort the list: Project")
+        );
+        // A section a project, titled with its name.
+        assert!(
+            window.list_texts().iter().any(|t| t == "API"),
+            "{:?}",
+            window.list_texts()
+        );
+        window.pick_for_test(Section::Chats);
+        assert_eq!(
+            window.sort_menu().as_deref(),
+            Some("Sort the list: Created")
+        );
+        window.sort_for_test(Sort::Name);
+        window.pick_for_test(Section::Board);
+        assert_eq!(
+            window.sort_menu().as_deref(),
+            Some("Sort the list: Project")
+        );
+        window.pick_for_test(Section::Hub);
+        assert_eq!(window.sort_menu(), None);
+    }
+
+    /// The sidebar's foot says nothing while all is well, and names the offline machine
+    /// open work waits on, opening its page.
+    #[gtk::test]
+    fn the_stalled_work_line_names_an_offline_machine_with_open_work() {
+        let (window, _) = open();
+        show_fleet(&window);
+        assert_eq!(window.stalled_work(), None);
         let (mut machines, _) = fleet();
-        assert_eq!(footer_text(&machines), "3 machines");
         machines[0].connection = ConnectionState::Disconnected {
             error: "gone".to_owned(),
         };
-        assert_eq!(footer_text(&machines), "3 machines · 1 offline");
-        assert_eq!(footer_text(&machines[..1]), "1 machine · 1 offline");
+        window.show_machines(&machines);
+        window.flush();
+        assert_eq!(
+            window.stalled_work().as_deref(),
+            Some("box is offline · 1 session waits on it")
+        );
+        window.open_stalled_work();
+        assert_eq!(window.main_shown().as_deref(), Some("hub"));
+        assert!(window.hub_texts().iter().any(|t| t == "box"));
+    }
+
+    /// The demo's band says it is one, and Leave demo closes its window; the splash goes once
+    /// the machines answered.
+    #[gtk::test]
+    fn the_demo_band_and_the_splash() {
+        let (window, _) = open();
+        assert_eq!(window.banners(), (false, false));
+        window.show_splash();
+        // No machine connects yet: the splash stays.
+        let (mut machines, _) = fleet();
+        for machine in &mut machines {
+            machine.connection = ConnectionState::Connecting;
+            machine.sessions.clear();
+        }
+        window.show_machines(&machines);
+        assert_eq!(window.banners(), (false, true));
+        show_fleet(&window);
+        assert_eq!(window.banners(), (false, false));
+        window.set_demo();
+        assert_eq!(window.banners(), (true, false));
+        window.leave_demo();
+        settle(Duration::from_millis(50));
+        assert!(!window.root().is_visible());
     }
 }

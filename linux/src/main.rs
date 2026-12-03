@@ -85,6 +85,8 @@ mod shortcuts;
 #[cfg(target_os = "linux")]
 mod skills;
 #[cfg(target_os = "linux")]
+mod splash;
+#[cfg(target_os = "linux")]
 mod theme;
 #[cfg(target_os = "linux")]
 mod tools;
