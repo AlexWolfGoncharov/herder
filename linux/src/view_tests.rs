@@ -2239,3 +2239,264 @@ fn proxy_headers_are_typed_as_name_value_lines() {
         ]
     );
 }
+
+/// The commands a window sent, with the machine each went to.
+type SentTo = Rc<RefCell<Vec<(HostId, CommandBody)>>>;
+
+/// The api session asking for a secret: `request` an agent's `request_secret`, else its
+/// `store_secret`; a window whose machines include `hub-0`, the hub box fetches secrets
+/// from, and the commands it sends with the machine each went to.
+pub fn secret_asked(request: bool) -> (MainWindow, SentTo) {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |host_id, command| {
+        log.borrow_mut().push((host_id, command.clone()));
+        let reply = match command {
+            CommandBody::GetHubLink => serde_json::from_value(serde_json::json!({
+                "type": "hub_link",
+                "is_hub": false,
+                "hub": {
+                    "address": "hub-0:7447",
+                    "fingerprint": "CD".repeat(32),
+                    "backup": true,
+                    "secrets": true,
+                },
+            }))
+            .expect("a hub link"),
+            CommandBody::ListSecrets => serde_json::from_value(serde_json::json!({
+                "type": "secrets",
+                "sets": [
+                    { "name": "homelab", "hosts": ["h1"] },
+                    { "name": "personal", "hosts": [] },
+                ],
+                "secrets": [{
+                    "set": "personal",
+                    "name": "CF_HOMELAB_ACCESS_TOKEN",
+                    "description": "Old token",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                }],
+            }))
+            .expect("the secrets"),
+            CommandBody::GetSecretToStore { .. } => CommandResult::SecretToStore {
+                value: herder_protocol::SecretValue::new("-----BEGIN KEY-----").expect("a value"),
+            },
+            _ => CommandResult::Applied,
+        };
+        Box::pin(async move { Ok(reply) })
+    }));
+    let (status, mut update) = moment("approval");
+    for event in &mut update.events {
+        if let EventBody::ItemAdded { item } = &mut event.body
+            && let herder_protocol::ItemBody::ToolCall { name, input } = &mut item.body
+            && item.id == herder_protocol::ItemId::new("c6")
+        {
+            let tool = if request {
+                "request_secret"
+            } else {
+                "store_secret"
+            };
+            *name = format!("mcp__herder__{tool}");
+            *input = serde_json::json!({});
+        }
+        if let EventBody::ApprovalRequested {
+            secret,
+            secret_request,
+            ..
+        } = &mut event.body
+        {
+            if request {
+                *secret_request = Some(herder_protocol::SecretRequest {
+                    set: "homelab".to_owned(),
+                    name: "CF_HOMELAB_ACCESS_TOKEN".to_owned(),
+                    description: "Cloudflare API token, Zone DNS edit on homelab.dev. \
+                                  dash.cloudflare.com/profile/api-tokens → Create Token → \
+                                  Edit zone DNS → homelab.dev"
+                        .to_owned(),
+                    replaces: false,
+                });
+            } else {
+                *secret = Some(herder_protocol::SecretStoreRequest {
+                    path: "~/Downloads/AuthKey_X.p8".to_owned(),
+                    bytes: 257,
+                    fingerprint: "1a2b3c4d".to_owned(),
+                    set: "homelab".to_owned(),
+                    name: "ASC_PRIVATE_KEY".to_owned(),
+                    description: "App Store Connect API key".to_owned(),
+                    delete_file_after: true,
+                });
+            }
+        }
+    }
+    let mut fleet = machines(status);
+    let mut hub = crate::lists::tests::machine("hub", "hub-0", Vec::new());
+    hub.fingerprint = "cd".repeat(32);
+    fleet.push(hub);
+    window.show_machines(&fleet);
+    window.apply(&api(), &update);
+    window.open(&api());
+    (window, sent)
+}
+
+/// Whether the secret card says storing replaces a value.
+fn warns_of_replacing(view: &crate::session_view::SessionView) -> bool {
+    let mut boxes: Vec<gtk::Box> = Vec::new();
+    crate::window::find_all_for_test(&view.request_card().expect("the card"), &mut boxes);
+    boxes
+        .iter()
+        .any(|b| b.has_css_class("warning") && b.get_visible())
+}
+
+fn to_hub(sent: &[(HostId, CommandBody)]) -> Vec<CommandBody> {
+    sent.iter()
+        .filter(|(host, _)| *host == HostId::new("hub"))
+        .map(|(_, command)| command.clone())
+        .collect()
+}
+
+#[gtk::test]
+fn a_secret_request_stores_the_value_on_the_hub_in_the_set_picked() {
+    let (window, sent) = secret_asked(true);
+    let view = window.session_view();
+    assert_eq!(view.bottom_child().as_deref(), Some("request"));
+    until("the hub's sets", || {
+        has(&view.request_texts(), "→ homelab · hub-0")
+    });
+    let texts = view.request_texts();
+    for wanted in [
+        "CF_HOMELAB_ACCESS_TOKEN",
+        "Decline",
+        "Cloudflare API token, Zone DNS edit on homelab.dev.",
+        "Create Token",
+        "Edit zone DNS",
+        "Paste",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    // The Board's card opens the session for the value rather than allowing it blind.
+    let buttons = |label: &str| {
+        let mut all: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut all);
+        all.iter()
+            .filter(|b| b.label().as_deref() == Some(label))
+            .count()
+    };
+    until("the Board's card", || buttons("Open") == 1);
+    assert_eq!(buttons("Allow"), 0);
+    // homelab holds no such secret; personal does, and says storing there replaces it.
+    assert!(!warns_of_replacing(view));
+    view.pick_secret_set("personal");
+    assert!(has(&view.request_texts(), "→ personal · hub-0"));
+    assert!(warns_of_replacing(view));
+
+    view.enter_secret("cf-token-value");
+    until("the value is stored", || {
+        sent.borrow()
+            .iter()
+            .any(|(_, c)| matches!(c, CommandBody::ConfirmSecretStored { .. }))
+    });
+    let hub = to_hub(&sent.borrow());
+    assert!(
+        hub.iter().any(|c| matches!(c,
+            CommandBody::PutSecret { set, name, description, value, .. }
+                if set == "personal" && name == "CF_HOMELAB_ACCESS_TOKEN"
+                    && description.starts_with("Cloudflare API token")
+                    && value.expose() == "cf-token-value")),
+        "{hub:?}"
+    );
+    let confirmed = sent
+        .borrow()
+        .iter()
+        .find(|(_, c)| matches!(c, CommandBody::ConfirmSecretStored { .. }))
+        .cloned();
+    assert_eq!(
+        confirmed,
+        Some((
+            HostId::new("h1"),
+            CommandBody::ConfirmSecretStored {
+                session_id: SessionId::new("s-api"),
+                approval_id: ApprovalId::new("ap1"),
+                set: "personal".to_owned(),
+                assertion: None,
+            }
+        ))
+    );
+
+    view.click("Decline");
+    settle(Duration::from_millis(50));
+    assert_eq!(
+        sent.borrow().last().map(|(_, c)| c.clone()),
+        Some(CommandBody::AnswerApproval {
+            session_id: SessionId::new("s-api"),
+            approval_id: ApprovalId::new("ap1"),
+            decision: ApprovalDecision::Deny,
+        })
+    );
+}
+
+#[gtk::test]
+fn an_empty_secret_is_not_stored() {
+    let (window, sent) = secret_asked(true);
+    let view = window.session_view();
+    until("the hub's sets", || {
+        has(&view.request_texts(), "→ homelab · hub-0")
+    });
+    view.enter_secret("");
+    settle(Duration::from_millis(50));
+    assert!(
+        to_hub(&sent.borrow())
+            .iter()
+            .all(|c| matches!(c, CommandBody::ListSecrets))
+    );
+}
+
+#[gtk::test]
+fn allowing_a_store_secret_puts_the_machines_value_on_the_hub() {
+    let (window, sent) = secret_asked(false);
+    let view = window.session_view();
+    until("the hub's name", || {
+        has(
+            &view.request_texts(),
+            "Store ~/Downloads/AuthKey_X.p8 (257 B) as ASC_PRIVATE_KEY in homelab on hub-0?",
+        )
+    });
+    let texts = view.request_texts();
+    for wanted in [
+        "△ approval",
+        "store_secret",
+        "App Store Connect API key",
+        "Set",
+        "Fingerprint 1a2b3c4d · the file is deleted once the hub stored it",
+        "Allow",
+        "Deny",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    view.pick_secret_set("personal");
+    assert!(has(
+        &view.request_texts(),
+        "Store ~/Downloads/AuthKey_X.p8 (257 B) as ASC_PRIVATE_KEY in personal on hub-0?"
+    ));
+    view.click("Allow");
+    until("the value is stored", || {
+        sent.borrow()
+            .iter()
+            .any(|(_, c)| matches!(c, CommandBody::ConfirmSecretStored { .. }))
+    });
+    let sent = sent.borrow();
+    assert!(
+        sent.iter().any(|(host, c)| *host == HostId::new("h1")
+            && matches!(c, CommandBody::GetSecretToStore { .. }))
+    );
+    assert!(to_hub(&sent).iter().any(|c| matches!(c,
+        CommandBody::PutSecret { set, name, value, .. }
+            if set == "personal" && name == "ASC_PRIVATE_KEY"
+                && value.expose() == "-----BEGIN KEY-----")));
+    // Allow never answers the approval itself: the machine resolves it once confirmed.
+    assert!(
+        !sent
+            .iter()
+            .any(|(_, c)| matches!(c, CommandBody::AnswerApproval { .. }))
+    );
+}

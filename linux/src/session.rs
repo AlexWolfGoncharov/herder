@@ -8,7 +8,7 @@ use herder_client_core::SessionUpdate;
 use herder_protocol::{
     AccountId, Answer, Answerer, ApprovalId, ApprovalOutcome, ErrorClass, EscalationReason, Event,
     EventBody, Item, ItemBody, ItemId, PermissionMode, Provider, PullRequest, QuestionId, Route,
-    SessionId, SessionStatus, Timestamp, TurnId,
+    SecretRequest, SecretStoreRequest, SessionId, SessionStatus, Timestamp, TurnId,
 };
 
 /// One session as built from its events.
@@ -73,6 +73,10 @@ pub struct PendingApproval {
     pub note: Option<String>,
     /// When it was put to whoever it waits on now.
     pub since: Timestamp,
+    /// What an agent's `store_secret` asks to store, which Allow stores.
+    pub secret: Option<SecretStoreRequest>,
+    /// What an agent's `request_secret` asks the owner to supply.
+    pub secret_request: Option<SecretRequest>,
 }
 
 /// A question waiting for an answer.
@@ -329,6 +333,8 @@ impl Session {
                 summary,
                 routed_to,
                 reason,
+                secret,
+                secret_request,
                 ..
             } => {
                 self.set_tool_approval(tool_call_id.clone(), ToolApproval::Pending);
@@ -340,6 +346,8 @@ impl Session {
                     reason: *reason,
                     note: None,
                     since: at,
+                    secret: secret.clone(),
+                    secret_request: secret_request.clone(),
                 });
                 asked("approval", summary, *routed_to)
             }

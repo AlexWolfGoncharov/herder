@@ -78,6 +78,9 @@ pub enum RequestKind {
     Approval {
         id: ApprovalId,
         summary: String,
+        /// An agent's `store_secret` or `request_secret`, which only the session's own card
+        /// answers with Allow: it puts the value on the hub.
+        secret: bool,
     },
     Question {
         id: QuestionId,
@@ -301,6 +304,7 @@ impl Lists<'_> {
                     kind: RequestKind::Approval {
                         id: approval.id.clone(),
                         summary: approval.summary.clone(),
+                        secret: approval.secret.is_some() || approval.secret_request.is_some(),
                     },
                     since: approval.since,
                 });

@@ -1251,3 +1251,28 @@ fn remote_access_screenshots() {
     capture(&dialog, &dir.join("address-headers.png"));
     dialog.close();
 }
+
+/// An agent's `request_secret` and `store_secret` cards, as the Mac's request-secret
+/// screenshots show them: `cargo test -p herder-gtk secret_screenshots -- --ignored` writes
+/// them to `docs/screenshots/linux-secrets/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn secret_screenshots() {
+    let dir = out_dir("linux-secrets");
+    for (request, name) in [(true, "request-secret"), (false, "store-secret")] {
+        let (window, _) = crate::view_tests::secret_asked(request);
+        crate::theme::load();
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+        window.present();
+        window.set_size(1100, 900);
+        settle(Duration::from_millis(1500));
+        let card = window
+            .session_view()
+            .request_card()
+            .expect("the secret's card");
+        capture(&card, &dir.join(format!("{name}.png")));
+        capture(&window.root(), &dir.join(format!("{name}-window.png")));
+    }
+}
