@@ -9,8 +9,8 @@ struct ReadView: View {
     let title: String
     @Binding var path: [Route]
 
-    /// The room Reply takes at the bottom of the screen.
-    static let underReply: CGFloat = 60
+    /// How tall the fade above Reply is.
+    static let fade: CGFloat = 28
 
     var body: some View {
         Group {
@@ -30,14 +30,18 @@ struct ReadView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
                 }
-                // The last line scrolls clear above Reply, and nothing reads through its glass.
-                .contentMargins(.bottom, Self.underReply, for: .scrollContent)
-                .overlay(alignment: .bottom) {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.62)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: Self.underReply + 24)
-                        .ignoresSafeArea(edges: .bottom)
-                        .allowsHitTesting(false)
+                // The bottom bar is no safe area: the scroll view ends above Reply, but draws its
+                // text on below its frame, under the button's glass. The mask stops it at the frame
+                // and fades its last line out, and the margin lets that line scroll clear of it.
+                .contentMargins(.bottom, Self.fade, for: .scrollContent)
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Self.fade)
+                    }
+                    // Up past the frame: at the top the text still scrolls under the title.
+                    .padding(.top, -200)
                 }
             } else if link.status == .unavailable {
                 Unavailable { await link.open(id) }
