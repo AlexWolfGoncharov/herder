@@ -83,8 +83,10 @@ struct WidgetDemo: View {
                 .padding(.horizontal, 13)
                 .padding(.vertical, 10)
                 .background(Color(white: 0.16), in: .rect(cornerRadius: 26))
+            // A watch face's circle; outside one, its background draws square.
             NeedsYouCircle(snapshot: Demo.snapshot)
                 .frame(width: 52, height: 52)
+                .clipShape(.circle)
         }
         .padding(.horizontal, 8)
     }
