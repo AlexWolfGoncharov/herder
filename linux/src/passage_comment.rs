@@ -7,7 +7,10 @@ pub fn prompt(quote: &str, comment: &str, code: bool) -> Option<String> {
     if raw.trim().is_empty() {
         return None;
     }
-    let mut lines: Vec<String> = raw.lines().map(|line| line.trim_end().to_owned()).collect();
+    let mut lines: Vec<String> = raw
+        .lines()
+        .map(|line| line.trim_end_matches([' ', '\t']).to_owned())
+        .collect();
     while lines.first().is_some_and(String::is_empty) {
         lines.remove(0);
     }
@@ -26,8 +29,11 @@ pub fn prompt(quote: &str, comment: &str, code: bool) -> Option<String> {
         lines.push(fence);
     } else {
         for line in &mut lines {
-            if line.trim_start().starts_with('>') {
-                line.insert(line.len() - line.trim_start().len(), '\\');
+            if line.trim_start_matches([' ', '\t']).starts_with('>') {
+                line.insert(
+                    line.len() - line.trim_start_matches([' ', '\t']).len(),
+                    '\\',
+                );
             }
         }
     }
@@ -44,7 +50,21 @@ pub fn prompt(quote: &str, comment: &str, code: bool) -> Option<String> {
         .join("\n");
     if !comment.trim().is_empty() {
         text.push_str("\n\n");
-        text.push_str(comment.trim());
+        text.push_str(
+            &comment
+                .trim()
+                .split('\n')
+                .map(|line| {
+                    let trimmed = line.trim_start_matches([' ', '\t']);
+                    if trimmed.starts_with('>') {
+                        format!("{}\\{trimmed}", &line[..line.len() - trimmed.len()])
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
     }
     Some(text)
 }
@@ -58,7 +78,7 @@ fn selected(label: &gtk::Label) -> Option<String> {
 }
 
 /// Add a selection-only context action to each assistant label, including fenced code.
-pub fn attach(widget: &gtk::Widget) {
+pub fn attach(widget: &gtk::Widget, bottom: &gtk::Stack) {
     if let Some(label) = widget
         .downcast_ref::<gtk::Label>()
         .filter(|label| label.is_selectable())
@@ -66,6 +86,16 @@ pub fn attach(widget: &gtk::Widget) {
         let group = gio::SimpleActionGroup::new();
         let action = gio::SimpleAction::new("comment", None);
         action.set_enabled(false);
+        let weak_label = label.downgrade();
+        let weak_action = action.downgrade();
+        bottom.connect_visible_child_name_notify(move |bottom| {
+            if let (Some(label), Some(action)) = (weak_label.upgrade(), weak_action.upgrade()) {
+                action.set_enabled(
+                    bottom.visible_child_name().as_deref() == Some("composer")
+                        && selected(&label).is_some(),
+                );
+            }
+        });
         let weak = label.downgrade();
         action.connect_activate(move |_, _| {
             let Some(label) = weak.upgrade() else { return };
@@ -81,8 +111,13 @@ pub fn attach(widget: &gtk::Widget) {
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = label.downgrade();
         let enabled = action.clone();
+        let bottom = bottom.clone();
+        let pointer_bottom = bottom.clone();
         click.connect_pressed(move |_, _, _, _| {
-            enabled.set_enabled(weak.upgrade().and_then(|label| selected(&label)).is_some());
+            enabled.set_enabled(
+                pointer_bottom.visible_child_name().as_deref() == Some("composer")
+                    && weak.upgrade().and_then(|label| selected(&label)).is_some(),
+            );
         });
         label.add_controller(click);
         let keys = gtk::EventControllerKey::new();
@@ -91,7 +126,10 @@ pub fn attach(widget: &gtk::Widget) {
         let enabled = action.clone();
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gtk::gdk::Key::Menu || key == gtk::gdk::Key::F10 {
-                enabled.set_enabled(weak.upgrade().and_then(|label| selected(&label)).is_some());
+                enabled.set_enabled(
+                    bottom.visible_child_name().as_deref() == Some("composer")
+                        && weak.upgrade().and_then(|label| selected(&label)).is_some(),
+                );
             }
             gtk::glib::Propagation::Proceed
         });
@@ -104,7 +142,7 @@ pub fn attach(widget: &gtk::Widget) {
     }
     let mut child = widget.first_child();
     while let Some(current) = child {
-        attach(&current);
+        attach(&current, bottom);
         child = current.next_sibling();
     }
 }
@@ -119,8 +157,10 @@ fn show_editor(label: &gtk::Label, quote: String) {
         .build();
     let entry = gtk::Entry::builder()
         .placeholder_text("Add a comment…")
+        .activates_default(true)
         .build();
     dialog.set_extra_child(Some(&entry));
+    dialog.set_focus(Some(&entry));
     dialog.add_responses(&[("cancel", "Cancel"), ("add", "Add Comment")]);
     dialog.set_default_response(Some("add"));
     dialog.set_close_response("cancel");
@@ -150,6 +190,13 @@ pub fn open_selection_menu(label: &gtk::Label) {
 mod tests {
     use super::*;
     #[test]
+    fn escapes_comment_markers_and_preserves_nonbreaking_space() {
+        assert_eq!(
+            prompt("one\u{00a0} \t\ntwo\t", "> Why?\n  > Again", false).as_deref(),
+            Some("> one\u{00a0}\n> two\n\n\\> Why?\n  \\> Again")
+        );
+    }
+    #[test]
     fn quotes_do_not_swallow_comments() {
         assert_eq!(
             prompt("first  \n\n> second\t", "Explain", false).as_deref(),
@@ -171,7 +218,16 @@ mod tests {
         adw::init().expect("adwaita initializes");
         let window = adw::Window::new();
         let column = crate::transcript::assistant("first **😀second** third", false);
-        attach(column.upcast_ref());
+        let bottom = gtk::Stack::new();
+        bottom.add_named(
+            &gtk::Box::new(gtk::Orientation::Vertical, 0),
+            Some("composer"),
+        );
+        bottom.add_named(
+            &gtk::Box::new(gtk::Orientation::Vertical, 0),
+            Some("question"),
+        );
+        attach(column.upcast_ref(), &bottom);
         let label = column
             .first_child()
             .and_downcast::<gtk::Label>()
@@ -207,9 +263,27 @@ mod tests {
             .and_downcast::<gtk::Entry>()
             .expect("comment field");
         entry.set_text("Explain this");
-        dialog.emit_by_name::<()>("response", &[&"add"]);
-        dialog.close();
+        assert!(entry.activates_default());
+        assert_eq!(dialog.default_response().as_deref(), Some("add"));
+        assert!(
+            dialog
+                .focus()
+                .is_some_and(|focus| focus == entry || focus.is_ancestor(&entry))
+        );
+        // Return is handled by the entry's GtkText child, which activates the dialog default.
+        entry
+            .first_child()
+            .and_downcast::<gtk::Text>()
+            .expect("entry text")
+            .emit_activate();
+        crate::screenshots::settle(std::time::Duration::from_millis(100));
         assert_eq!(&*output.borrow(), "> 😀second\n\nExplain this");
+        bottom.set_visible_child_name("question");
+        open_selection_menu(&label);
+        label
+            .activate_action("passage.comment", None)
+            .expect("action exists");
+        assert!(window.visible_dialog().is_none());
         window.close();
     }
 }

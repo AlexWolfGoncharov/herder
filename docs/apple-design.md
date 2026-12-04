@@ -865,7 +865,9 @@ remain visible. Comments are removable composer chips, saved with the session's 
 cleared on send. Quotes omit attachment placeholders, trim line endings, escape leading
 quote markers, and preserve code in a fenced block. A blank line separates quote and comment.
 Linux assistant labels offer **Comment on Selection** in their context menu, open a comment
-field, and append the same quoted prompt format to the composer.
+field, and insert the same quoted prompt format before the existing composer text. Linux
+has no pending comment chips or passage highlights: it inserts editable text directly into
+the composer. The action is disabled while the bottom area shows a question or another panel.
 
 ### 5.2.1 Turn failures (`FailureCard`, P14.8)
 

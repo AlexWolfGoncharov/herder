@@ -680,6 +680,7 @@ impl SessionView {
     }
 
     fn context<'a>(
+        &'a self,
         state: &'a State,
         opener: &'a Rc<dyn Fn(SessionId)>,
         ask_failure: &'a Rc<dyn Fn(usize, Asked)>,
@@ -687,6 +688,7 @@ impl SessionView {
         open_agent: &'a Rc<dyn Fn(ItemId)>,
     ) -> Context<'a> {
         Context {
+            bottom: &self.bottom,
             session: &state.session,
             expanded: &state.expanded,
             full: &state.full,
@@ -880,7 +882,7 @@ impl SessionView {
         let state = self.state.borrow();
         let asker = self.failure_asker();
         let (hooks, agents) = (self.artifact_hooks(&state.artifacts), self.agent_opener());
-        let cx = Self::context(&state, &opener, &asker, &hooks, &agents);
+        let cx = self.context(&state, &opener, &asker, &hooks, &agents);
         page.show(&cx);
     }
 
@@ -892,7 +894,7 @@ impl SessionView {
         let mut drawn = std::mem::take(&mut state.drawn);
         let asker = self.failure_asker();
         let (hooks, agents) = (self.artifact_hooks(&state.artifacts), self.agent_opener());
-        let cx = Self::context(state, &opener, &asker, &hooks, &agents);
+        let cx = self.context(state, &opener, &asker, &hooks, &agents);
         let mut previous: Option<gtk::Widget> = None;
         for (at, entry) in cx.session.entries.iter().enumerate() {
             let signature = format!(
@@ -937,7 +939,7 @@ impl SessionView {
         let state = self.state.borrow();
         let asker = self.failure_asker();
         let (hooks, agents) = (self.artifact_hooks(&state.artifacts), self.agent_opener());
-        let cx = Self::context(&state, &opener, &asker, &hooks, &agents);
+        let cx = self.context(&state, &opener, &asker, &hooks, &agents);
         // A sub-agent's items show on its page.
         for item in cx
             .session
@@ -1888,12 +1890,14 @@ impl SessionView {
                 return;
             };
             let buffer = view.composer.text.buffer();
-            let existing = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-            buffer.set_text(&if existing.is_empty() {
+            let prefix = if buffer.char_count() == 0 {
                 text.to_owned()
             } else {
-                format!("{existing}\n\n{text}")
-            });
+                format!("{text}\n\n")
+            };
+            buffer.begin_user_action();
+            buffer.insert(&mut buffer.start_iter(), &prefix);
+            buffer.end_user_action();
             view.composer.text.grab_focus();
         });
         self.actions.add_action(&comment);
@@ -2456,6 +2460,11 @@ impl SessionView {
     pub fn append_prompt(&self, text: &str) {
         let buffer = self.composer.text.buffer();
         buffer.insert(&mut buffer.end_iter(), text);
+    }
+
+    #[cfg(test)]
+    pub fn prompt_buffer(&self) -> gtk::TextBuffer {
+        self.composer.text.buffer()
     }
 
     /// The prompt as typed.

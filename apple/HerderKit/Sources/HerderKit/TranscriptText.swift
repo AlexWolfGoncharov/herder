@@ -571,6 +571,7 @@ final class CodeCopyTextView: NSTextView {
     weak var comments: PassageComments?
     var comment: ((NSRange, CGRect) -> Void)?
     private var commentPanel: NSPanel?
+    private weak var observedClipView: NSClipView?
 
     private var selectionRect: CGRect? {
         guard textStorage?.hasPassage(selectedRange()) == true, let window else { return nil }
@@ -592,7 +593,12 @@ final class CodeCopyTextView: NSTextView {
         return became
     }
 
-    func hideCommentButton() {
+    @objc func hideCommentButton() {
+        if let observedClipView {
+            NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: observedClipView)
+        }
+        observedClipView = nil
+        NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: self)
         if let commentPanel { window?.removeChildWindow(commentPanel); commentPanel.orderOut(nil) }
         commentPanel = nil
     }
@@ -600,6 +606,15 @@ final class CodeCopyTextView: NSTextView {
     func updateCommentButton() {
         guard comment != nil, let rect = selectionRect, let window else { return }
         hideCommentButton()
+        if let clip = enclosingScrollView?.contentView {
+            observedClipView = clip
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(hideCommentButton),
+                                                   name: NSView.boundsDidChangeNotification, object: clip)
+        }
+        postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(hideCommentButton),
+                                               name: NSView.frameDidChangeNotification, object: self)
         let host = NSHostingView(rootView: PassageCommentButton { [weak self] in self?.commentSelection() })
         let fitting = host.fittingSize
         let size = CGSize(width: ceil(fitting.width), height: ceil(fitting.height))

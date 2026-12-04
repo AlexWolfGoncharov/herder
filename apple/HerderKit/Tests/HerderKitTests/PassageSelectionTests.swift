@@ -23,7 +23,9 @@ import Testing
         let host = NSHostingView(rootView: root)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
                               styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = host
+        let scroll = NSScrollView(frame: window.contentView!.bounds)
+        scroll.documentView = host
+        window.contentView = scroll
         window.orderFront(nil)
         defer { window.orderOut(nil) }
         host.layoutSubtreeIfNeeded()
@@ -36,7 +38,7 @@ import Testing
         #expect(view.textStorage?.attribute(.backgroundColor, at: 6, effectiveRange: nil) as? NSColor == NSColor(Color.yellow))
         window.makeFirstResponder(view)
         view.setSelectedRange(NSRange(location: 6, length: 6))
-        (view as? CodeCopyTextView)?.updateSelectionCommand()
+        // The real selection delegate must enable the command synchronously.
         #expect((comments.selectionAction != nil) == assistant)
         let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
                                                   timestamp: 0, windowNumber: window.windowNumber,
@@ -52,9 +54,14 @@ import Testing
             let last = view.firstRect(forCharacterRange: NSRange(location: 11, length: 1), actualRange: nil)
             #expect(panel.frame.maxY < last.minY)
         }
-        selectable.hideCommentButton()
+        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        #expect(window.childWindows?.isEmpty ?? true)
+        selectable.updateCommentButton()
+        #expect((window.childWindows?.isEmpty == false) == assistant)
+        view.setFrameOrigin(NSPoint(x: view.frame.minX, y: view.frame.minY + 1))
+        #expect(window.childWindows?.isEmpty ?? true)
         view.setSelectedRange(NSRange(location: 5, length: 1))
-        selectable.updateSelectionCommand()
+
         #expect(comments.selectionAction == nil)
         let blankMenu = try #require(view.delegate?.textView?(view, menu: NSMenu(), for: event, at: 5))
         #expect(!blankMenu.items.contains { $0.title == "Comment" })

@@ -102,6 +102,10 @@ extension PromptText {
             }
             let quote = lines.map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
             let comment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: "\n").map { line in
+                    let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+                    return trimmed.hasPrefix(">") ? String(line.prefix(line.count - trimmed.count)) + "\\" + trimmed : line
+                }.joined(separator: "\n")
             return quote + (comment.isEmpty ? "" : "\n\n" + comment)
         }
         return (blocks + (text.isEmpty ? [] : [text])).joined(separator: "\n\n")

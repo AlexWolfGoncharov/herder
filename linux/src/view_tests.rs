@@ -3086,6 +3086,9 @@ fn passage_comments_reach_the_session_composer() {
     settle(Duration::from_millis(250));
     let view = window.session_view();
     view.type_prompt("Please revise.");
+    let buffer = view.prompt_buffer();
+    buffer.set_enable_undo(true);
+    buffer.place_cursor(&buffer.iter_at_offset(6));
     let assistant = view
         .transcript_widget("assistant")
         .expect("assistant reply");
@@ -3112,7 +3115,21 @@ fn passage_comments_reach_the_session_composer() {
     settle(Duration::from_millis(250));
     assert_eq!(
         view.prompt(),
-        format!("Please revise.\n\n> {quote}\n\nPlease explain this passage.")
+        format!("> {quote}\n\nPlease explain this passage.\n\nPlease revise.")
+    );
+    assert_eq!(
+        buffer.cursor_position(),
+        6 + format!("> {quote}\n\nPlease explain this passage.\n\n")
+            .chars()
+            .count() as i32
+    );
+    assert!(buffer.can_undo());
+    buffer.undo();
+    assert_eq!(view.prompt(), "Please revise.");
+    buffer.redo();
+    assert_eq!(
+        view.prompt(),
+        format!("> {quote}\n\nPlease explain this passage.\n\nPlease revise.")
     );
     if let Ok(dir) = std::env::var("HERDER_SCREENSHOT_DIR") {
         crate::screenshots::capture(

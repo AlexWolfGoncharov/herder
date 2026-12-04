@@ -3,6 +3,11 @@ import Testing
 @testable import HerderKit
 
 struct PassageCommentTests {
+    @Test func escapesCommentMarkersAndPreservesNonbreakingSpace() {
+        #expect(PromptText.commenting("", comments: [item("one\u{00a0} \t\ntwo\t", "> Why?\n  > Again")])
+                == "> one\u{00a0}\n> two\n\n\\> Why?\n  \\> Again")
+    }
+
     private func item(_ quote: String, _ comment: String = "") -> PassageComment {
         PassageComment(message: "turn/reply", segment: "0/text", range: NSRange(location: 0, length: quote.utf16.count),
                        quote: quote, comment: comment)
