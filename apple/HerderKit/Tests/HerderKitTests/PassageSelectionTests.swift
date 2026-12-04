@@ -122,7 +122,8 @@ import Testing
                                 images: 0, by: nil, agentMessage: agent)
         }
         fleet.setMachinesForTesting([worker])
-        var events = longSession(&script, turns: 100, rounds: 3)
+        // Match the reported long-session layout: 103 blocks and a four-row queue tray.
+        var events = longSession(&script, turns: 34, rounds: 3)
         events.append(script.event(.turnStarted(turnId: "active")))
         events.append(script.event(.sessionStatusChanged(status: .running, retryAt: nil)))
         let streaming = Item(agentMessage: nil, parentCallId: nil, id: "progress", turnId: "active",
@@ -134,7 +135,7 @@ import Testing
         let draftKey = PromptDrafts.key(key)
         let comments = drafts.passageComments(for: draftKey)
         let host = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: key, drafts: drafts) })
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 442, height: 590),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 442, height: 619),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
@@ -169,6 +170,10 @@ import Testing
         let view = try #require(passage(in: host))
         let scroll = try #require(transcript(in: host))
         let originalHeight = scroll.contentView.bounds.height
+        if readingEarlier {
+            let document = try #require(scroll.documentView)
+            #expect(document.frame.height - scroll.contentView.bounds.maxY > 30)
+        }
         window.makeFirstResponder(view)
         let range = (view.string as NSString).range(of: "the retry worker reads", options: .caseInsensitive)
         view.setSelectedRange(range)
