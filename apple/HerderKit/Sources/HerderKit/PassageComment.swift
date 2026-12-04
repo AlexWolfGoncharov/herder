@@ -3,13 +3,14 @@ import SwiftUI
 
 /// A selection uses UTF-16 offsets, as both platform text views do. The segment identifies
 /// the Markdown block within the message, including repeated paragraphs.
-struct PassageComment: Identifiable, Equatable {
+struct PassageComment: Identifiable, Equatable, Codable {
     var id = UUID()
     let message: String
     let segment: String
     let range: NSRange
     let quote: String
     var comment: String
+    var isCode = false
 
     var preview: String {
         let trimmed = quote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -19,6 +20,8 @@ struct PassageComment: Identifiable, Equatable {
 
 @Observable final class PassageComments {
     var items: [PassageComment] = []
+    /// Only the focused assistant selection supplies this transient menu command.
+    var selectionAction: (() -> Void)?
 
     func remove(_ id: UUID) { items.removeAll { $0.id == id } }
 }
@@ -30,6 +33,7 @@ extension EnvironmentValues {
 }
 
 /// A compact field presented at the selected passage, with the same tokens as the composer.
+// screen: passage-comment
 struct PassageCommentField: View {
     let quote: String
     let submit: (String) -> Void
@@ -85,5 +89,24 @@ struct PassageCommentChips: View {
             }
         }
         .padding(12)
+    }
+}
+
+/// The selection overlay shares the composer's typography and theme in both appearances.
+struct PassageCommentButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label("Comment", systemImage: "text.bubble")
+                .labelStyle(.titleAndIcon)
+                .font(Theme.meta).foregroundStyle(Theme.text)
+                .fixedSize()
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Theme.raised, in: .rect(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.stroke))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Comment on Selection")
+        .accessibilityHint("Add a comment about the selected assistant passage")
     }
 }

@@ -11,7 +11,10 @@ import Testing
         let quote = "second"
         comments.items = [PassageComment(message: "reply", segment: "0/text", range: NSRange(location: 6, length: 6),
                                         quote: quote, comment: "Explain")]
-        let root = TranscriptText("first second third")
+        var attributed = AttributedString("first second third")
+        let second = attributed.range(of: "second")!
+        attributed[second].backgroundColor = .yellow
+        let root = TranscriptText(string: attributed)
             .environment(\.passageComments, comments)
             .environment(\.commentMessage, assistant ? "reply" : nil)
             .environment(\.commentSegment, "0")
@@ -28,18 +31,36 @@ import Testing
         let view = try #require(textView(in: host))
         #expect(view.isSelectable)
         #expect(!view.isEditable)
-        #expect((view.textStorage?.attribute(.backgroundColor, at: 6, effectiveRange: nil) != nil) == assistant)
+        #expect((view.textStorage?.attribute(.underlineStyle, at: 6, effectiveRange: nil) != nil) == assistant)
         #expect(view.textStorage?.attribute(.backgroundColor, at: 0, effectiveRange: nil) == nil)
+        #expect(view.textStorage?.attribute(.backgroundColor, at: 6, effectiveRange: nil) as? NSColor == NSColor(Color.yellow))
+        window.makeFirstResponder(view)
         view.setSelectedRange(NSRange(location: 6, length: 6))
+        (view as? CodeCopyTextView)?.updateSelectionCommand()
+        #expect((comments.selectionAction != nil) == assistant)
         let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
                                                   timestamp: 0, windowNumber: window.windowNumber,
                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
         let menu = try #require(view.delegate?.textView?(view, menu: NSMenu(), for: event, at: 6))
         #expect(menu.items.contains { $0.title == "Comment" } == assistant)
-        #expect(view.subviews.contains { ($0 as? NSButton)?.title == "Comment" } == assistant)
+        // Drag notifications do not mount an overlay; mouse-up does.
+        #expect(window.childWindows?.isEmpty ?? true)
+        let selectable = try #require(view as? CodeCopyTextView)
+        selectable.updateCommentButton()
+        #expect((window.childWindows?.isEmpty == false) == assistant)
+        if assistant, let panel = window.childWindows?.first {
+            let last = view.firstRect(forCharacterRange: NSRange(location: 11, length: 1), actualRange: nil)
+            #expect(panel.frame.maxY < last.minY)
+        }
+        selectable.hideCommentButton()
+        view.setSelectedRange(NSRange(location: 5, length: 1))
+        selectable.updateSelectionCommand()
+        #expect(comments.selectionAction == nil)
+        let blankMenu = try #require(view.delegate?.textView?(view, menu: NSMenu(), for: event, at: 5))
+        #expect(!blankMenu.items.contains { $0.title == "Comment" })
         comments.remove(comments.items[0].id)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        #expect(view.textStorage?.attribute(.backgroundColor, at: 6, effectiveRange: nil) == nil)
+        #expect(view.textStorage?.attribute(.underlineStyle, at: 6, effectiveRange: nil) == nil)
     }
 
     private func textView(in view: NSView) -> NSTextView? {

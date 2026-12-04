@@ -49,7 +49,9 @@ private struct SessionPane: View {
     /// The reader follows the transcript's end; see `FollowsEnd`. A jump to a block stops it.
     @State private var followsEnd = true
     @State private var find = TranscriptFind()
-    @State private var passageComments = PassageComments()
+    private var passageComments: PassageComments {
+        PromptDrafts.shared.passageComments(for: PromptDrafts.key(opened))
+    }
     /// The folded blocks shown open, by id; outside the rows, so a row drawn again keeps them.
     @State private var expanded: Set<String> = []
     /// Each artifact's page height as last measured, kept for the same reason.
@@ -168,7 +170,6 @@ private struct SessionPane: View {
             followsEnd = true
             showsTerminal = false
             find = TranscriptFind()
-            passageComments = PassageComments()
             expanded = []
             pageHeights = PageHeights()
             showsPRs = false
@@ -346,6 +347,7 @@ private struct SessionPane: View {
         let list: (() -> Void)? = nil
         #endif
         return SessionCommands(
+            passageComments: passageComments,
             terminal: ownsTerminal && model?.state != .archived ? { showsTerminal.toggle() } : nil,
             showsTerminal: showsTerminal,
             find: showsTerminal ? nil : { toggleFind() },
@@ -718,6 +720,7 @@ private struct Composer: View {
     let model: SessionModel
     /// Hands the session off to a machine, on an account or the machine's default.
     let handOff: (HostId, AccountId?) -> Void
+    @Environment(\.passageComments) private var passageComments
     @State private var text = ""
     @State private var images: [Herder.Image] = []
     @State private var files: [PromptFile] = []
@@ -791,7 +794,7 @@ private struct Composer: View {
     }
 
     private var draftContent: PromptDrafts.Content {
-        PromptDrafts.Content(text: text, images: images, files: files)
+        PromptDrafts.Content(text: text, images: images, files: files, comments: passageComments?.items ?? [])
     }
 
     /// The machine's accounts, the session's provider's first; picking one moves the session to

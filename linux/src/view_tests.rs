@@ -3061,3 +3061,64 @@ fn the_folder_browser_lists_repositories_first_opens_folders_and_picks_repositor
         .collect();
     assert_eq!(listed, ["~", "/home/dev/Archive"]);
 }
+
+#[gtk::test]
+fn passage_comments_reach_the_session_composer() {
+    fn comment_label(widget: &gtk::Widget) -> Option<gtk::Label> {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>()
+            && label.extra_menu().is_some()
+        {
+            return Some(label.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(label) = comment_label(&current) {
+                return Some(label);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+    let (window, _) = open("chat");
+    crate::theme::load();
+    window.present();
+    window.set_size(1100, 800);
+    settle(Duration::from_millis(250));
+    let view = window.session_view();
+    view.type_prompt("Please revise.");
+    let assistant = view
+        .transcript_widget("assistant")
+        .expect("assistant reply");
+    let label = comment_label(&assistant).expect("commentable text");
+    label.select_region(0, 7);
+    let quote: String = label.text().chars().take(7).collect();
+    crate::passage_comment::open_selection_menu(&label);
+    label
+        .activate_action("passage.comment", None)
+        .expect("comment action");
+    settle(Duration::from_millis(250));
+    let dialog = window
+        .root()
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>()
+        .expect("editor");
+    let entry = dialog
+        .extra_child()
+        .and_downcast::<gtk::Entry>()
+        .expect("field");
+    entry.set_text("Please explain this passage.");
+    dialog.emit_by_name::<()>("response", &[&"add"]);
+    dialog.close();
+    settle(Duration::from_millis(250));
+    assert_eq!(
+        view.prompt(),
+        format!("Please revise.\n\n> {quote}\n\nPlease explain this passage.")
+    );
+    if let Ok(dir) = std::env::var("HERDER_SCREENSHOT_DIR") {
+        crate::screenshots::capture(
+            &window.root(),
+            &std::path::Path::new(&dir).join("passage-comments-linux.png"),
+        );
+    }
+    window.root().close();
+}

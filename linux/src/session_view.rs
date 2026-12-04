@@ -1878,6 +1878,25 @@ impl SessionView {
     }
 
     fn wire(&self) {
+        let comment = gio::SimpleAction::new("comment", Some(glib::VariantTy::STRING));
+        let view = self.clone();
+        comment.connect_activate(move |_, parameter| {
+            if view.bottom.visible_child_name().as_deref() != Some("composer") {
+                return;
+            }
+            let Some(text) = parameter.and_then(|value| value.str()) else {
+                return;
+            };
+            let buffer = view.composer.text.buffer();
+            let existing = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+            buffer.set_text(&if existing.is_empty() {
+                text.to_owned()
+            } else {
+                format!("{existing}\n\n{text}")
+            });
+            view.composer.text.grab_focus();
+        });
+        self.actions.add_action(&comment);
         let link = gio::SimpleAction::new("link-pr", None);
         let view = self.clone();
         link.connect_activate(move |_, _| view.link_pr());

@@ -10,12 +10,12 @@ struct PassageCommentTests {
 
     @Test func multilineQuotesIncludeBlankLines() {
         #expect(PromptText.commenting("", comments: [item("  first\n\nsecond  ", "Explain")])
-                == "> first\n> \n> second\nExplain")
+                == ">   first\n>\n> second\n\nExplain")
     }
 
     @Test func markdownCharactersAndMarkersStayLiteral() {
         #expect(PromptText.commenting("Next", comments: [item("**bold** `code` > quote [Pasted text #1]", "# Why?")])
-                == "> **bold** `code` > quote [Pasted text #1]\n# Why?\n\nNext")
+                == "> **bold** `code` > quote [Pasted text #1]\n\n# Why?\n\nNext")
     }
 
     @Test func emptyCommentIsQuoteOnly() {
@@ -24,7 +24,7 @@ struct PassageCommentTests {
 
     @Test func severalCommentsPrecedeOwnText() {
         #expect(PromptText.commenting("My prompt", comments: [item("one", "First"), item("two", "Second")])
-                == "> one\nFirst\n\n> two\nSecond\n\nMy prompt")
+                == "> one\n\nFirst\n\n> two\n\nSecond\n\nMy prompt")
     }
 
     @MainActor @Test func removingOnePreservesOrderAndFullQuotes() {
@@ -35,7 +35,7 @@ struct PassageCommentTests {
         #expect(comments.items.count == 2)
         #expect(comments.items[1].preview.hasSuffix("…"))
         #expect(comments.items[1].preview.count == 161)
-        #expect(PromptText.commenting("", comments: comments.items) == "> one\n\n> " + long + "\nThird")
+        #expect(PromptText.commenting("", comments: comments.items) == "> one\n\n> " + long + "\n\nThird")
     }
 
     @Test func noCommentsLeavesPromptUntouched() {
@@ -45,4 +45,24 @@ struct PassageCommentTests {
     @Test func windowsAndOldMacNewlinesAreQuoted() {
         #expect(PromptText.commenting("", comments: [item("a\r\nb\rc")]) == "> a\n> b\n> c")
     }
+    @Test func emptyQuotesAreDroppedAndNestedQuotesEscaped() {
+        #expect(PromptText.commenting("Own text", comments: [item(" \n\t", "Ignored")]) == "Own text")
+        #expect(PromptText.commenting("", comments: [item("> nested  \n  > indented\t", "Why")])
+                == "> \\> nested\n>   \\> indented\n\nWhy")
+    }
+
+    @Test func codeUsesAFenceLongerThanItsContents() {
+        var code = item("  x\n```\n> y", "Why?")
+        code.isCode = true
+        #expect(PromptText.commenting("", comments: [code]) == "> ````\n>   x\n> ```\n> > y\n> ````\n\nWhy?")
+    }
+
+    @Test func attachmentCharactersDoNotBecomeQuotes() {
+        let text = NSMutableAttributedString(string: "a\u{FFFC} b")
+        #expect(text.passageQuote(NSRange(location: 0, length: 4)) == "a b")
+        #expect(!text.hasPassage(NSRange(location: 1, length: 1)))
+        text.addAttribute(.copiedAs, value: "[Image #1]", range: NSRange(location: 1, length: 1))
+        #expect(text.passageQuote(NSRange(location: 0, length: 4)) == "a[Image #1] b")
+    }
+
 }

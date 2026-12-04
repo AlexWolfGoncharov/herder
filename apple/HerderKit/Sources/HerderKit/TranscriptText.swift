@@ -42,35 +42,45 @@ struct TranscriptText: View {
         let font = text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont : nil
         let anchor = segment + "/" + (monospaced ? "code" : "text")
         let marked = highlighted(text, anchor: anchor)
-        SelectableTextView(text: marked, lineLimit: lineLimit, comment: message != nil && comments != nil ? { range, rect in
+        let selectable = SelectableTextView(text: marked, lineLimit: lineLimit, comment: message != nil && comments != nil ? { range, rect in
             guard let message, range.length > 0, NSMaxRange(range) <= text.length else { return }
+            let quote = text.passageQuote(range)
+            guard !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             selection = PassageComment(message: message, segment: anchor, range: range,
-                                       quote: text.attributedSubstring(from: range).string, comment: "")
+                                       quote: quote, comment: "", isCode: monospaced)
             selectionRect = rect
             commenting = true
         } : nil)
-            .popover(isPresented: $commenting, attachmentAnchor: .rect(.rect(selectionRect))) {
-                if let selection {
-                    PassageCommentField(quote: selection.preview) { value in
-                        var item = selection
-                        item.comment = value
-                        comments?.items.append(item)
-                        commenting = false
-                    } cancel: { commenting = false }
-                    .presentationCompactAdaptation(.popover)
+        Group {
+            if message != nil && comments != nil {
+                selectable.popover(isPresented: $commenting, attachmentAnchor: .rect(.rect(selectionRect))) {
+                    if let selection {
+                        PassageCommentField(quote: selection.preview) { value in
+                            var item = selection
+                            item.comment = value
+                            comments?.items.append(item)
+                            commenting = false
+                        } cancel: { commenting = false }
+                        .presentationCompactAdaptation(.popover)
+                    }
                 }
-            }
+            } else { selectable }
+        }
             // On the line of the text beside it, as a `Text` would be.
             .alignmentGuide(.firstTextBaseline) { _ in font?.ascender ?? 0 }
     }
 
     private func highlighted(_ text: NSAttributedString, anchor: String) -> NSAttributedString {
+        guard message != nil, let comments else { return text }
+        let pending = comments.items + (commenting ? selection.map { [$0] } ?? [] : [])
+        guard !pending.isEmpty else { return text }
         let marked = NSMutableAttributedString(attributedString: text)
-        let pending = (comments?.items ?? []) + (commenting ? selection.map { [$0] } ?? [] : [])
         for item in pending where item.message == message && item.segment == anchor {
             if NSMaxRange(item.range) <= marked.length,
-               marked.attributedSubstring(from: item.range).string == item.quote {
-                marked.addAttribute(.backgroundColor, value: PlatformColor(Theme.action.opacity(0.22)), range: item.range)
+               marked.passageQuote(item.range) == item.quote {
+                // Underline is a separate layer: find and inline-code backgrounds stay intact.
+                marked.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue,
+                                      .underlineColor: PlatformColor(Theme.action)], range: item.range)
             }
         }
         return marked
@@ -113,6 +123,15 @@ extension NSAttributedString.Key {
 }
 
 extension NSAttributedString {
+    func passageQuote(_ range: NSRange) -> String {
+        guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= length else { return "" }
+        return copied(range).replacingOccurrences(of: "\u{FFFC}", with: "")
+    }
+
+    func hasPassage(_ range: NSRange) -> Bool {
+        !passageQuote(range).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// The text `range` copies as: its characters, a chip as what it stands for.
     func copied(_ range: NSRange) -> String {
         var text = ""
@@ -375,7 +394,7 @@ private struct SelectableTextView: UIViewRepresentable {
             var children = suggestedActions
             let edit = children.firstIndex { ($0 as? UIMenu)?.identifier == .standardEdit }
             children.insert(copy, at: edit.map { $0 + 1 } ?? children.endIndex)
-            if let comment, range.length > 0,
+            if let comment, textView.attributedText.hasPassage(range),
                let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
                let end = textView.position(from: start, offset: range.length),
                let span = textView.textRange(from: start, to: end) {
@@ -481,6 +500,7 @@ private struct SelectableTextView: NSViewRepresentable {
 
     func updateNSView(_ view: NSTextView, context: Context) {
         (view as? CodeCopyTextView)?.comment = comment
+        (view as? CodeCopyTextView)?.comments = context.environment.passageComments
         view.textContainer?.maximumNumberOfLines = lineLimit ?? 0
         view.textContainer?.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
         context.coordinator.openURL = context.environment.openURL
@@ -515,11 +535,14 @@ private struct SelectableTextView: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            (notification.object as? CodeCopyTextView)?.updateCommentButton()
+            if let view = notification.object as? CodeCopyTextView {
+                view.hideCommentButton()
+                view.updateSelectionCommand()
+            }
         }
 
         func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
-            if let view = view as? CodeCopyTextView, comment != nil, view.selectedRange().length > 0 {
+            if let view = view as? CodeCopyTextView, comment != nil, view.textStorage?.hasPassage(view.selectedRange()) == true {
                 let item = NSMenuItem(title: "Comment", action: #selector(CodeCopyTextView.commentSelection), keyEquivalent: "")
                 item.target = view
                 menu.insertItem(item, at: 0)
@@ -544,42 +567,80 @@ private struct SelectableTextView: NSViewRepresentable {
 /// and whose drag selects the letter it starts on. NSTextView anchors a drag at the gap nearest
 /// the press, so one pressed on the right half of a letter left that letter out. Its picture
 /// chips copy as their markers.
-private final class CodeCopyTextView: NSTextView {
+final class CodeCopyTextView: NSTextView {
+    weak var comments: PassageComments?
     var comment: ((NSRange, CGRect) -> Void)?
-    private var commentButton: NSButton?
+    private var commentPanel: NSPanel?
 
     private var selectionRect: CGRect? {
-        guard selectedRange().length > 0, let window else { return nil }
-        let screen = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
+        guard textStorage?.hasPassage(selectedRange()) == true, let window else { return nil }
+        // The last selected character gives the final line, including wrapped selections.
+        let last = NSRange(location: NSMaxRange(selectedRange()) - 1, length: 1)
+        let screen = firstRect(forCharacterRange: last, actualRange: nil)
         return convert(window.convertFromScreen(screen), from: nil)
     }
 
+    func updateSelectionCommand() {
+        guard window?.firstResponder === self else { return }
+        comments?.selectionAction = comment != nil && textStorage?.hasPassage(selectedRange()) == true
+            ? { [weak self] in self?.commentSelection() } : nil
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { updateSelectionCommand() }
+        return became
+    }
+
+    func hideCommentButton() {
+        if let commentPanel { window?.removeChildWindow(commentPanel); commentPanel.orderOut(nil) }
+        commentPanel = nil
+    }
+
     func updateCommentButton() {
-        commentButton?.removeFromSuperview()
-        commentButton = nil
-        guard comment != nil, let rect = selectionRect else { return }
-        let button = NSButton(title: "Comment", target: self, action: #selector(commentSelection))
-        button.bezelStyle = .rounded
-        button.setAccessibilityLabel("Comment on selected passage")
-        button.sizeToFit()
-        button.frame.origin = CGPoint(x: min(max(0, rect.maxX + 4), max(0, bounds.width - button.frame.width)),
-                                      y: min(max(0, rect.maxY), max(0, bounds.height - button.frame.height)))
-        addSubview(button)
-        commentButton = button
+        guard comment != nil, let rect = selectionRect, let window else { return }
+        hideCommentButton()
+        let host = NSHostingView(rootView: PassageCommentButton { [weak self] in self?.commentSelection() })
+        let fitting = host.fittingSize
+        let size = CGSize(width: ceil(fitting.width), height: ceil(fitting.height))
+        let screen = window.convertToScreen(convert(rect, to: nil))
+        let panel = NSPanel(contentRect: CGRect(x: screen.minX, y: screen.minY - size.height - 4,
+                                               width: size.width, height: size.height),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.appearance = effectiveAppearance
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.contentView = host
+        // A child overlay window receives hits beyond the text's bounds without clipping.
+        window.addChildWindow(panel, ordered: .above)
+        commentPanel = panel
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { commentButton?.removeFromSuperview() }
+        if resigned { hideCommentButton(); comments?.selectionAction = nil }
         return resigned
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        hideCommentButton()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     @objc func commentSelection() {
-        guard let rect = selectionRect else { return }
+        guard comment != nil, let rect = selectionRect else { return }
         let range = selectedRange()
         comment?(range, rect)
         setSelectedRange(NSRange(location: range.location, length: 0))
-        commentButton?.removeFromSuperview()
+        hideCommentButton()
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(commentSelection) {
+            return comment != nil && textStorage?.hasPassage(selectedRange()) == true
+        }
+        return super.validateUserInterfaceItem(item)
     }
 
     private var hovered: NSRange?
@@ -604,6 +665,7 @@ private final class CodeCopyTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        hideCommentButton()
         let plain = event.clickCount == 1 && event.modifierFlags.isDisjoint(with: [.shift, .command, .option])
         pressed = plain ? character(at: convert(event.locationInWindow, from: nil)) : nil
         defer { pressed = nil }
@@ -617,6 +679,8 @@ private final class CodeCopyTextView: NSTextView {
             window?.postEvent(next, atStart: true)
         }
         super.mouseDown(with: event)
+        // NSTextView tracks the drag synchronously; only show after it consumes mouse-up.
+        updateCommentButton()
     }
 
     override func copy(_ sender: Any?) {
