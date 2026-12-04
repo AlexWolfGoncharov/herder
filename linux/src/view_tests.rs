@@ -2671,3 +2671,144 @@ fn the_inspector_lists_each_turns_moments_and_the_sessions_numbers() {
         assert!(has(&stats, wanted), "{wanted} in {stats:?}");
     }
 }
+
+/// A window showing the api session at `moment`, whose machine answers `get_attachment` with
+/// the demo artifacts.
+fn open_with_artifacts(name: &str) -> (MainWindow, Rc<RefCell<Vec<CommandBody>>>) {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |_, command| {
+        let reply = match &command {
+            CommandBody::GetAttachment { attachment_id, .. } => {
+                crate::screenshots::artifact_data(attachment_id)
+            }
+            _ => Ok(CommandResult::Applied),
+        };
+        log.borrow_mut().push(command);
+        Box::pin(async move { reply })
+    }));
+    let (status, update) = moment(name);
+    window.show_machines(&machines(status));
+    window.apply(&api(), &update);
+    window.open(&api());
+    (window, sent)
+}
+
+#[gtk::test]
+fn an_artifact_is_a_card_whose_viewer_steps_through_them_and_zooms() {
+    let (window, sent) = open_with_artifacts("artifacts");
+    window.present();
+    let view = window.session_view();
+    let texts = view.transcript_texts();
+    for wanted in [
+        "Inspector stats after the change",
+        "PNG · 96 KB · Public link",
+        "Test run",
+        "LOG · 170 B · Private",
+        "Open",
+        "Download",
+        "Copy link",
+        "Open in browser",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    // The private log has no link to copy.
+    assert_eq!(texts.iter().filter(|t| *t == "Copy link").count(), 1);
+    // Each is fetched once, the log's first lines shown on its card.
+    until("the log's lines", || {
+        has(&view.transcript_texts(), "test api::health ... ok")
+    });
+    let fetched = || {
+        sent.borrow()
+            .iter()
+            .filter(|c| matches!(c, CommandBody::GetAttachment { .. }))
+            .count()
+    };
+    assert_eq!(fetched(), 2);
+
+    view.transcript_button("Open in the viewer").emit_clicked();
+    until("the viewer", || view.viewer().is_some());
+    let viewer = view.viewer().expect("the viewer");
+    assert_eq!(
+        viewer.title(),
+        (
+            "Inspector stats after the change".to_owned(),
+            "PNG · 96 KB".to_owned()
+        )
+    );
+    // The first of two: it steps on, not back; a picture zooms.
+    assert_eq!(viewer.buttons(), (false, true, true));
+    viewer.zoom(crate::artifacts::Zoom::Scale(1.0));
+    assert_eq!(viewer.percent(), "100%");
+    viewer.zoom(crate::artifacts::Zoom::larger(1.0));
+    assert_eq!(viewer.percent(), "110%");
+    viewer.step(1);
+    assert_eq!(
+        viewer.title(),
+        (
+            "Test run".to_owned(),
+            format!("LOG · {} B", crate::screenshots::TEST_LOG.len())
+        )
+    );
+    assert_eq!(viewer.buttons(), (true, false, false));
+    assert_eq!(fetched(), 2, "the viewer fetches none again");
+    viewer.dialog().close();
+    settle(Duration::from_millis(100));
+    assert!(view.viewer().is_none());
+}
+
+#[gtk::test]
+fn a_sub_agent_is_a_card_whose_page_shows_its_task_transcript_and_result() {
+    let (window, _) = open("subagents");
+    let view = window.session_view();
+    let texts = view.transcript_texts();
+    for wanted in [
+        "Find the health route",
+        "Completed",
+        "Read the load balancer config",
+        "Working",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    // Its own items show on its page, not in the conversation.
+    assert!(!has(&texts, "Searching for the router."), "{texts:?}");
+
+    view.transcript_button("Open sub-agent: Find the health route")
+        .emit_clicked();
+    until("the page", || view.agent_page().is_some());
+    let page = view.agent_page().expect("the page");
+    let texts = page.texts();
+    for wanted in [
+        "Explore",
+        "haiku",
+        "Find the health route",
+        "Completed",
+        "28s",
+        "Task",
+        "Look through src/ for where the router is built",
+        "Transcript",
+        "Searching for the router.",
+        "\"Router::new\" in src",
+        "Result",
+        "The router is built in",
+        "The parent conversation manages this agent.",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    page.dialog().close();
+    settle(Duration::from_millis(100));
+
+    view.transcript_button("Open sub-agent: Read the load balancer config")
+        .emit_clicked();
+    until("the page", || view.agent_page().is_some());
+    let texts = view.agent_page().expect("the page").texts();
+    for wanted in [
+        "Running",
+        "Waiting for the agent’s first message…",
+        "Working. The result appears here when the agent finishes.",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+}

@@ -103,6 +103,10 @@ pub struct SessionView {
     queue: QueueTray,
     state: Rc<RefCell<State>>,
     follow: Rc<Cell<bool>>,
+    /// The artifact viewer, while open.
+    viewer: Rc<RefCell<Option<crate::artifacts::Viewer>>>,
+    /// A sub-agent's page, while open.
+    agent_page: Rc<RefCell<Option<crate::agents::AgentPage>>>,
 }
 
 /// The composer's widgets.
@@ -156,6 +160,8 @@ struct State {
     attached: Vec<Attached>,
     /// The session's images, fetched for its prompts' thumbnails.
     gallery: Gallery,
+    /// The bytes of the session's artifacts.
+    artifacts: crate::artifacts::Store,
     /// The request the card shows, so a redraw keeps what the user typed.
     request: Option<String>,
     /// The request card's age label, and when the request was put.
@@ -240,6 +246,28 @@ impl SessionView {
         let request = vbox(0);
         let state: Rc<RefCell<State>> = Rc::new_cyclic(|weak: &std::rc::Weak<RefCell<State>>| {
             let weak = weak.clone();
+            let fetch: images::Fetch = Rc::new(move |attachment_id| {
+                let state = weak.clone();
+                // Asked while the transcript is drawn, with the state borrowed: it sends
+                // once that is done.
+                Box::pin(async move {
+                    let target = state.upgrade().and_then(|state| {
+                        let state = state.borrow();
+                        state.sender.clone().zip(state.key.clone())
+                    });
+                    let Some((sender, key)) = target else {
+                        return Err("This session is closed.".to_owned());
+                    };
+                    let command = CommandBody::GetAttachment {
+                        session_id: key.session_id,
+                        attachment_id,
+                    };
+                    match sender(key.host_id, command).await? {
+                        CommandResult::Attachment { data, .. } => Ok(data.0),
+                        _ => Err("The machine sent no image.".to_owned()),
+                    }
+                })
+            });
             RefCell::new(State {
                 key: None,
                 session: Session::default(),
@@ -267,28 +295,8 @@ impl SessionView {
                 latest: false,
                 pending: Vec::new(),
                 attached: Vec::new(),
-                gallery: Gallery::new(Rc::new(move |attachment_id| {
-                    let state = weak.clone();
-                    // Asked while the transcript is drawn, with the state borrowed: it sends
-                    // once that is done.
-                    Box::pin(async move {
-                        let target = state.upgrade().and_then(|state| {
-                            let state = state.borrow();
-                            state.sender.clone().zip(state.key.clone())
-                        });
-                        let Some((sender, key)) = target else {
-                            return Err("This session is closed.".to_owned());
-                        };
-                        let command = CommandBody::GetAttachment {
-                            session_id: key.session_id,
-                            attachment_id,
-                        };
-                        match sender(key.host_id, command).await? {
-                            CommandResult::Attachment { data, .. } => Ok(data.0),
-                            _ => Err("The machine sent no image.".to_owned()),
-                        }
-                    })
-                })),
+                gallery: Gallery::new(Rc::clone(&fetch)),
+                artifacts: crate::artifacts::Store::new(fetch),
                 request: None,
                 ages: Vec::new(),
                 compact: false,
@@ -422,6 +430,8 @@ impl SessionView {
             queue,
             state,
             follow: Rc::new(Cell::new(true)),
+            viewer: Rc::default(),
+            agent_page: Rc::default(),
         };
         let toaster = this.clone();
         this.queue
@@ -492,6 +502,17 @@ impl SessionView {
                 state.situation.dismissed.clear();
                 state.situation.waiting.clear();
                 state.gallery.clear();
+                state.artifacts.clear();
+                // Another session's artifact or sub-agent does not stay open.
+                let viewer = self.viewer.borrow().as_ref().map(|v| v.dialog().clone());
+                let page = self
+                    .agent_page
+                    .borrow()
+                    .as_ref()
+                    .map(|p| p.dialog().clone());
+                for dialog in [viewer, page].into_iter().flatten() {
+                    dialog.force_close();
+                }
                 while let Some(child) = self.transcript.first_child() {
                     self.transcript.remove(&child);
                 }
@@ -545,6 +566,7 @@ impl SessionView {
         self.checkpoints.refresh();
         self.redraw_inspector();
         self.redraw_streaming();
+        self.redraw_pages();
         self.redraw_bottom();
         self.redraw_chrome();
         self.redraw_prs();
@@ -562,6 +584,8 @@ impl SessionView {
         state: &'a State,
         opener: &'a Rc<dyn Fn(SessionId)>,
         ask_failure: &'a Rc<dyn Fn(usize, Asked)>,
+        artifacts: &'a crate::artifacts::Hooks,
+        open_agent: &'a Rc<dyn Fn(ItemId)>,
     ) -> Context<'a> {
         Context {
             session: &state.session,
@@ -572,6 +596,8 @@ impl SessionView {
             heads: &state.heads,
             situation: &state.situation,
             ask_failure,
+            artifacts,
+            open_agent,
         }
     }
 
@@ -684,6 +710,81 @@ impl SessionView {
         })
     }
 
+    /// What an artifact's card needs: the bytes, the viewer and toasts.
+    fn artifact_hooks(&self, store: &crate::artifacts::Store) -> crate::artifacts::Hooks {
+        let view = self.clone();
+        let toaster = self.clone();
+        crate::artifacts::Hooks {
+            store: store.clone(),
+            open: Rc::new(move |id| {
+                let view = view.clone();
+                // After the click, with the transcript's state free.
+                glib::idle_add_local_once(move || view.open_artifact(id));
+            }),
+            toast: Rc::new(move |message| toaster.toast(&message)),
+        }
+    }
+
+    /// The session's artifacts, oldest first.
+    fn artifact_list(&self) -> Vec<crate::artifacts::Artifact> {
+        self.state
+            .borrow()
+            .session
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                crate::session::Entry::Artifact(artifact) => Some(artifact.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Opens the viewer on the artifact `id`.
+    pub fn open_artifact(&self, id: herder_protocol::AttachmentId) {
+        let hooks = self.artifact_hooks(&self.state.borrow().artifacts);
+        let viewer = crate::artifacts::Viewer::open(&self.page, self.artifact_list(), id, hooks);
+        let open = Rc::clone(&self.viewer);
+        viewer.dialog().connect_closed(move |_| {
+            open.borrow_mut().take();
+        });
+        self.viewer.replace(Some(viewer));
+    }
+
+    fn agent_opener(&self) -> Rc<dyn Fn(ItemId)> {
+        let view = self.clone();
+        Rc::new(move |call| {
+            let view = view.clone();
+            glib::idle_add_local_once(move || view.open_agent(call));
+        })
+    }
+
+    /// Opens the page of the sub-agent the call `call` ran.
+    pub fn open_agent(&self, call: ItemId) {
+        let page = crate::agents::AgentPage::open(&self.page, call);
+        let open = Rc::clone(&self.agent_page);
+        page.dialog().connect_closed(move |_| {
+            open.borrow_mut().take();
+        });
+        self.agent_page.replace(Some(page));
+        self.redraw_pages();
+    }
+
+    /// Keeps an open sub-agent's page and the viewer up to date with the session.
+    fn redraw_pages(&self) {
+        if let Some(viewer) = self.viewer.borrow().clone() {
+            viewer.set_artifacts(self.artifact_list());
+        }
+        let Some(page) = self.agent_page.borrow().clone() else {
+            return;
+        };
+        let opener = self.child_opener();
+        let state = self.state.borrow();
+        let asker = self.failure_asker();
+        let (hooks, agents) = (self.artifact_hooks(&state.artifacts), self.agent_opener());
+        let cx = Self::context(&state, &opener, &asker, &hooks, &agents);
+        page.show(&cx);
+    }
+
     /// Draws new entries and redraws those whose result, approval or state changed.
     fn redraw_transcript(&self) {
         let opener = self.child_opener();
@@ -691,7 +792,8 @@ impl SessionView {
         let state = &mut *state;
         let mut drawn = std::mem::take(&mut state.drawn);
         let asker = self.failure_asker();
-        let cx = Self::context(state, &opener, &asker);
+        let (hooks, agents) = (self.artifact_hooks(&state.artifacts), self.agent_opener());
+        let cx = Self::context(state, &opener, &asker, &hooks, &agents);
         let mut previous: Option<gtk::Widget> = None;
         for (at, entry) in cx.session.entries.iter().enumerate() {
             let signature = format!(
@@ -735,8 +837,15 @@ impl SessionView {
         let opener = self.child_opener();
         let state = self.state.borrow();
         let asker = self.failure_asker();
-        let cx = Self::context(&state, &opener, &asker);
-        for item in &cx.session.streaming {
+        let (hooks, agents) = (self.artifact_hooks(&state.artifacts), self.agent_opener());
+        let cx = Self::context(&state, &opener, &asker, &hooks, &agents);
+        // A sub-agent's items show on its page.
+        for item in cx
+            .session
+            .streaming
+            .iter()
+            .filter(|item| item.parent_call_id.is_none())
+        {
             if let Some(widget) = transcript::item(&cx, item, true) {
                 self.streaming.append(&widget);
             }
@@ -1998,6 +2107,53 @@ impl SessionView {
             .find(|b| b.label().as_deref() == Some(label))
             .expect("the button")
             .emit_clicked();
+    }
+
+    /// The transcript's button whose tooltip starts with `tooltip`.
+    #[cfg(test)]
+    pub fn transcript_button(&self, tooltip: &str) -> gtk::Button {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(self.transcript.upcast_ref(), &mut buttons);
+        buttons
+            .into_iter()
+            .find(|b| b.tooltip_text().is_some_and(|t| t.starts_with(tooltip)))
+            .unwrap_or_else(|| panic!("a button {tooltip}"))
+    }
+
+    /// The transcript's last blocks, from the latest prompt on, in a column of their own.
+    #[cfg(test)]
+    pub fn transcript_column(&self) -> gtk::Widget {
+        let column = vbox(0);
+        column.add_css_class("transcript");
+        column.set_size_request(720, -1);
+        let mut blocks = Vec::new();
+        let mut child = self.transcript.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            blocks.push(widget);
+        }
+        let last_prompt = blocks
+            .iter()
+            .rposition(|b| b.has_css_class("user-message"))
+            .unwrap_or(0);
+        for block in &blocks[last_prompt..] {
+            self.transcript.remove(block);
+            column.append(block);
+        }
+        let window = gtk::Window::builder().child(&column).build();
+        window.present();
+        crate::screenshots::settle(std::time::Duration::from_millis(600));
+        column.upcast()
+    }
+
+    #[cfg(test)]
+    pub fn viewer(&self) -> Option<crate::artifacts::Viewer> {
+        self.viewer.borrow().clone()
+    }
+
+    #[cfg(test)]
+    pub fn agent_page(&self) -> Option<crate::agents::AgentPage> {
+        self.agent_page.borrow().clone()
     }
 
     #[cfg(test)]

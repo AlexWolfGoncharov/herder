@@ -1128,3 +1128,78 @@ button.pill-small {
   border-radius: 8px;
   padding: 10px 12px;
 }
+
+/* An artifact's card in the thread. */
+.artifact-card {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.1);
+  border-radius: 10px;
+  margin: 4px 0;
+}
+
+.artifact-thumbnail {
+  padding: 8px;
+}
+
+.artifact-text {
+  padding: 4px 4px;
+}
+
+.artifact-heading {
+  padding: 9px 12px 2px 12px;
+}
+
+.artifact-actions {
+  padding: 2px 8px 8px 30px;
+}
+
+button.artifact-action {
+  padding: 2px 8px;
+  min-height: 24px;
+  font-size: 0.9em;
+}
+
+.artifact-source {
+  padding: 16px;
+}
+
+/* A sub-agent: its card in the thread, and its page. */
+button.agent-card {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.1);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 4px 0;
+  font-weight: normal;
+}
+
+.agent-header {
+  padding: 16px 20px 18px 20px;
+}
+
+.agent-page {
+  padding: 20px;
+}
+
+.agent-badge {
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.85em;
+  font-weight: bold;
+  background-color: alpha(currentColor, 0.14);
+}
+
+.agent-box {
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.1);
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.agent-box.failed {
+  border-color: alpha(@herder_error, 0.5);
+}
+
+.agent-box.pending-result {
+  border-style: dashed;
+}

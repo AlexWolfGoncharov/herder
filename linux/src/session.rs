@@ -149,6 +149,8 @@ pub enum Entry {
     Report { summary: String },
     /// A pull request was linked; drawn as it stands now, from [`Session::prs`].
     Pr(u64),
+    /// The agent published an artifact.
+    Artifact(crate::artifacts::Artifact),
 }
 
 impl Default for Session {
@@ -207,6 +209,16 @@ impl Session {
     /// Whether a turn runs now.
     pub fn running(&self) -> bool {
         self.turn.is_some()
+    }
+
+    /// The turn running now.
+    pub fn turn(&self) -> Option<&TurnId> {
+        self.turn.as_ref()
+    }
+
+    /// When the item `id` was added.
+    pub fn added_at(&self, id: &ItemId) -> Option<Timestamp> {
+        self.added.get(id).copied()
     }
 
     /// How the approval for the tool call `id` stands, when one was asked.
@@ -530,11 +542,18 @@ impl Session {
             EventBody::SessionForked { from_host, .. } => Some(Entry::Switch(format!(
                 "switched to this machine (from {from_host})"
             ))),
-            // Shown from the session list's title.
-            EventBody::ArtifactPublished { title, url, .. } => Some(notice(match url {
-                Some(url) => format!("published {title} · {url}"),
-                None => format!("published {title}"),
+            EventBody::ArtifactPublished {
+                title,
+                attachment,
+                url,
+                expires_at,
+            } => Some(Entry::Artifact(crate::artifacts::Artifact {
+                title: title.clone(),
+                attachment: attachment.clone(),
+                url: url.clone(),
+                expires_at: *expires_at,
             })),
+            // Shown from the session list's title.
             EventBody::TitleChanged { .. }
             | EventBody::ThreadLinked { .. }
             | EventBody::Unknown => None,

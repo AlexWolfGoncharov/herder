@@ -15,6 +15,7 @@
 //! - `session_view`, `transcript`, `tools`, `markdown`: the open session, its transcript and
 //!   composer.
 //! - `images`: images attached to prompts, their thumbnails and the full-size viewer.
+//! - `artifacts`, `agents`: what agents published, and the sub-agents they ran.
 //! - `shortcuts`: the keyboard shortcuts, their cheat sheet and Settings → Shortcuts.
 //! - `skills`: Skills: the library, the accounts' and the projects' skills, and their sheets.
 //! - `project_settings`: a project's settings.
@@ -24,7 +25,11 @@
 //! the workspace still builds there.
 
 #[cfg(target_os = "linux")]
+mod agents;
+#[cfg(target_os = "linux")]
 mod app;
+#[cfg(target_os = "linux")]
+mod artifacts;
 #[cfg(target_os = "linux")]
 mod bots;
 #[cfg(target_os = "linux")]

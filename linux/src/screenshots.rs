@@ -25,6 +25,42 @@ use crate::window::MainWindow;
 pub const IMAGE_WIDE: &str = "01JIMAGEWIDE";
 pub const IMAGE_NARROW: &str = "01JIMAGENARROW";
 pub const IMAGE_GONE: &str = "01JIMAGEGONE";
+pub const ARTIFACT_SHOT: &str = "01JARTIFACTSHOT";
+pub const ARTIFACT_LOG: &str = "01JARTIFACTLOG";
+
+/// The test run the demo session published.
+pub const TEST_LOG: &str = "running 12 tests\ntest api::index ... ok\ntest api::health ... ok\n\
+                            test admin::login ... ok\ntest db::migrate ... ok\n\n\
+                            test result: ok. 12 passed; 0 failed; finished in 0.41s\n";
+
+/// The demo artifacts' bytes, as `get_attachment` answers.
+pub fn artifact_data(id: &AttachmentId) -> Result<herder_protocol::CommandResult, String> {
+    let (media_type, data) = match id.as_str() {
+        ARTIFACT_SHOT => (
+            "image/png",
+            std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../docs/screenshots/linux-session-extras/inspector-stats.png"
+            ))
+            .map_err(|e| e.to_string())?,
+        ),
+        ARTIFACT_LOG => ("text/plain", TEST_LOG.as_bytes().to_vec()),
+        _ => return Err("the machine holds no such file".to_owned()),
+    };
+    Ok(herder_protocol::CommandResult::Attachment {
+        media_type: media_type.to_owned(),
+        data: herder_protocol::Bytes(data),
+    })
+}
+
+/// An item a sub-agent, the call `parent`, added.
+fn nested(id: &str, parent: &str, body: ItemBody) -> EventBody {
+    let mut event = item(id, "t2", body);
+    if let EventBody::ItemAdded { item } = &mut event {
+        item.parent_call_id = Some(ItemId::new(parent));
+    }
+    event
+}
 
 /// Runs the main loop for `time`, so the window lays out and draws.
 pub fn settle(time: Duration) {
@@ -311,6 +347,159 @@ pub fn moment(name: &str) -> (SessionStatus, SessionUpdate) {
                 },
             ));
             SessionStatus::Idle
+        }
+        "artifacts" => {
+            bodies.push((
+                60,
+                None,
+                EventBody::TurnStarted {
+                    turn_id: TurnId::new("t2"),
+                },
+            ));
+            bodies.push((
+                60,
+                Some("dev"),
+                item(
+                    "u2",
+                    "t2",
+                    ItemBody::UserMessage {
+                        text: "Show me the inspector's stats and the test run.".to_owned(),
+                        attachments: Vec::new(),
+                    },
+                ),
+            ));
+            let file = |id: &str, name: &str, size: u64| Attachment {
+                attachment_id: AttachmentId::new(id),
+                media_type: "application/octet-stream".to_owned(),
+                name: Some(name.to_owned()),
+                size,
+            };
+            bodies.push((
+                40,
+                None,
+                EventBody::ArtifactPublished {
+                    title: "Inspector stats after the change".to_owned(),
+                    attachment: file(ARTIFACT_SHOT, "inspector-stats.png", 96 * 1024),
+                    url: Some("https://herder.sh/a/art_7f3k2".to_owned()),
+                    expires_at: None,
+                },
+            ));
+            bodies.push((
+                30,
+                None,
+                EventBody::ArtifactPublished {
+                    title: "Test run".to_owned(),
+                    attachment: file(ARTIFACT_LOG, "test-run.log", TEST_LOG.len() as u64),
+                    url: None,
+                    expires_at: None,
+                },
+            ));
+            bodies.push((
+                20,
+                None,
+                item(
+                    "a2",
+                    "t2",
+                    ItemBody::AssistantMessage {
+                        text: "Both are above: the stats page, and the test run, all 12 passing."
+                            .to_owned(),
+                    },
+                ),
+            ));
+            bodies.push((
+                18,
+                None,
+                EventBody::TurnCompleted {
+                    turn_id: TurnId::new("t2"),
+                    usage: None,
+                },
+            ));
+            SessionStatus::Idle
+        }
+        "subagents" => {
+            bodies.push((
+                90,
+                None,
+                EventBody::TurnStarted {
+                    turn_id: TurnId::new("t2"),
+                },
+            ));
+            bodies.push((90, Some("dev"), item("u2", "t2", ItemBody::UserMessage {
+                text: "Find where health checks are routed, and what the load balancer expects."
+                    .to_owned(),
+                attachments: Vec::new(),
+            })));
+            bodies.push((
+                88,
+                None,
+                item(
+                    "ag1",
+                    "t2",
+                    ItemBody::ToolCall {
+                        name: "Agent".to_owned(),
+                        input: json!({
+                            "description": "Find the health route",
+                            "subagent_type": "Explore",
+                            "model": "haiku",
+                            "prompt": "Look through src/ for where the router is built and where a \
+                                       health route would go. Report the file and the function.",
+                        }),
+                    },
+                ),
+            ));
+            bodies.push((
+                86,
+                None,
+                nested(
+                    "n1",
+                    "ag1",
+                    ItemBody::AssistantMessage {
+                        text: "Searching for the router.".to_owned(),
+                    },
+                ),
+            ));
+            bodies.push((85, None, nested("n2", "ag1", ItemBody::ToolCall {
+                name: "Grep".to_owned(),
+                input: json!({"pattern": "Router::new", "path": "/home/dev/.herder/worktrees/api/src"}),
+            })));
+            bodies.push((
+                84,
+                None,
+                nested(
+                    "n2r",
+                    "ag1",
+                    ItemBody::ToolResult {
+                        call_id: ItemId::new("n2"),
+                        output: "Found 1 file\nsrc/api.rs".to_owned(),
+                        is_error: false,
+                    },
+                ),
+            ));
+            bodies.push((
+                60,
+                None,
+                item(
+                    "ag1r",
+                    "t2",
+                    ItemBody::ToolResult {
+                        call_id: ItemId::new("ag1"),
+                        output:
+                            "The router is built in `src/api.rs`, in `router()`. A `/health` route \
+                         goes next to `/`."
+                                .to_owned(),
+                        is_error: false,
+                    },
+                ),
+            ));
+            bodies.push((58, None, item("ag2", "t2", ItemBody::ToolCall {
+                name: "Agent".to_owned(),
+                input: json!({
+                    "description": "Read the load balancer config",
+                    "subagent_type": "Explore",
+                    "prompt": "Find what path and status the load balancer's health check expects.",
+                }),
+            })));
+            SessionStatus::Running
         }
         "approval" => {
             bodies.push((
@@ -1425,5 +1614,93 @@ fn session_extras_screenshots() {
             window.session_view().open_inspector().pick("stats");
         },
         "inspector-stats.png",
+    );
+}
+
+/// The api session's artifacts and sub-agents, and the viewer and page they open:
+/// `cargo test -p herder-gtk artifacts_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-artifacts/`.
+#[test]
+#[ignore = "writes screenshots; run on demand"]
+fn artifacts_screenshots() {
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("linux-artifacts");
+    let key = SessionKey {
+        host_id: herder_protocol::HostId::new("h1"),
+        session_id: herder_protocol::SessionId::new("s-api"),
+    };
+    let shot = |moment_name: &str, act: &dyn Fn(&MainWindow), file: &str| {
+        let window = MainWindow::new(None);
+        window.set_sender(std::rc::Rc::new(|_, command| {
+            let reply = match &command {
+                herder_protocol::CommandBody::GetAttachment { attachment_id, .. } => {
+                    artifact_data(attachment_id)
+                }
+                _ => Ok(herder_protocol::CommandResult::Applied),
+            };
+            Box::pin(async move { reply })
+        }));
+        let (status, update) = moment(moment_name);
+        window.show_machines(&machines(status));
+        window.apply(&key, &update);
+        window.open(&key);
+        window.present();
+        window.set_size(1100, 760);
+        settle(Duration::from_millis(800));
+        window.session_view().scroll_to_end();
+        settle(Duration::from_millis(600));
+        act(&window);
+        settle(Duration::from_millis(1200));
+        // Snapshots draw neither the scroll position nor dialogs: a card or a dialog alone.
+        let view = window.session_view();
+        let widget: gtk::Widget = if let Some(viewer) = view.viewer() {
+            viewer.dialog().clone().upcast()
+        } else if let Some(page) = view.agent_page() {
+            page.dialog().clone().upcast()
+        } else if file.starts_with("agent") {
+            view.transcript_column()
+        } else {
+            view.transcript_widget("artifact-card").expect("a card")
+        };
+        capture(&widget, &dir.join(file));
+        window.root().close();
+    };
+    shot("artifacts", &|_| {}, "artifact-card.png");
+    shot(
+        "artifacts",
+        &|window| {
+            window
+                .session_view()
+                .open_artifact(AttachmentId::new(ARTIFACT_SHOT));
+        },
+        "viewer-image.png",
+    );
+    shot(
+        "artifacts",
+        &|window| {
+            window
+                .session_view()
+                .open_artifact(AttachmentId::new(ARTIFACT_LOG));
+        },
+        "viewer-text.png",
+    );
+    shot("subagents", &|_| {}, "agent-cards.png");
+    shot(
+        "subagents",
+        &|window| {
+            window.session_view().open_agent(ItemId::new("ag1"));
+        },
+        "native-agent.png",
+    );
+    shot(
+        "subagents",
+        &|window| {
+            window.session_view().open_agent(ItemId::new("ag2"));
+        },
+        "native-agent-running.png",
     );
 }
