@@ -42,15 +42,19 @@ xcodebuild archive -quiet -skipPackagePluginValidation -project apple/herder.xco
 app="$work/herder.xcarchive/Products/Applications/herder.app"
 apple/scripts/check-privacy-manifest.sh "$app"
 # The iOS app's watch app, and its widget, are signed first, inside out: codesign refuses to
-# sign a bundle with unsigned code in it. Both carry their App Group, as the app its entitlements.
+# sign a bundle with unsigned code in it. They are signed without their App Group for now: the
+# group is not registered in the developer account yet, and the App Store Connect key cannot
+# register it, so the export found no profiles for them. Until it is, the widget shows no
+# sessions; once it is registered, sign them with apple/Watch/herder-watchOS.entitlements and
+# apple/WatchWidgets/herder-watchOS-Widgets.entitlements again.
 for watch in "$app"/Watch/*.app; do
   if [ ! -d "$watch" ]; then continue; fi
   for extension in "$watch"/PlugIns/*.appex; do
     if [ -d "$extension" ]; then
-      codesign --force --sign - --entitlements apple/WatchWidgets/herder-watchOS-Widgets.entitlements "$extension"
+      codesign --force --sign - "$extension"
     fi
   done
-  codesign --force --sign - --entitlements apple/Watch/herder-watchOS.entitlements "$watch"
+  codesign --force --sign - "$watch"
 done
 # The export signs with the entitlements it finds in the archived app's signature, and an
 # unsigned app has none: without this ad-hoc signature carrying them, the app lacks
