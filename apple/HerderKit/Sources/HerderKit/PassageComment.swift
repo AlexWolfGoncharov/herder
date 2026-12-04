@@ -19,7 +19,28 @@ struct PassageComment: Identifiable, Equatable, Codable {
 }
 
 @Observable final class PassageComments {
-    var items: [PassageComment] = []
+    private struct Location: Hashable {
+        let message: String
+        let segment: String
+    }
+
+    // The composer observes the ordered list. Each transcript block observes only its own
+    // highlights; observing the list from every text view re-lays out unrelated lazy rows.
+    @ObservationIgnored private var byLocation: [Location: [PassageComment]] = [:]
+    var items: [PassageComment] = [] {
+        didSet {
+            let next = Dictionary(grouping: items) { Location(message: $0.message, segment: $0.segment) }
+            for key in Set(byLocation.keys).union(next.keys) where byLocation[key] != next[key] {
+                withMutation(keyPath: \Self.[key.message, key.segment]) { byLocation[key] = next[key] }
+            }
+        }
+    }
+
+    subscript(message: String, segment: String) -> [PassageComment] {
+        access(keyPath: \Self.[message, segment])
+        return byLocation[Location(message: message, segment: segment)] ?? []
+    }
+
     /// Only the focused assistant selection supplies this transient menu command.
     var selectionAction: (() -> Void)?
 

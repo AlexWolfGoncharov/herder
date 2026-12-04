@@ -84,8 +84,8 @@ struct TranscriptText: View {
     }
 
     private func highlighted(_ text: NSAttributedString, anchor: String) -> NSAttributedString {
-        guard message != nil, let comments else { return text }
-        var pending = comments.items.filter { $0.message == message && $0.segment == anchor }
+        guard let message, let comments else { return text }
+        var pending = comments[message, anchor]
         #if os(iOS)
         if commenting, let selection { pending.append(selection) }
         #endif

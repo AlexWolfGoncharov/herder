@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import HerderKit
 
@@ -11,6 +13,41 @@ struct PassageCommentTests {
     private func item(_ quote: String, _ comment: String = "") -> PassageComment {
         PassageComment(message: "turn/reply", segment: "0/text", range: NSRange(location: 0, length: quote.utf16.count),
                        quote: quote, comment: comment)
+    }
+
+    @MainActor @Test func addingAndRemovingAHighlightInvalidatesOnlyItsPassage() {
+        let comments = PassageComments()
+        let changed = Mutex<[Int]>([])
+        let note = PassageComment(message: "reply-17", segment: "0/text", range: NSRange(location: 0, length: 4),
+                                  quote: "text", comment: "Why?")
+        func observeRows() {
+            for index in 0..<100 {
+                withObservationTracking {
+                    _ = comments["reply-\(index)", "0/text"]
+                } onChange: {
+                    changed.withLock { $0.append(index) }
+                }
+            }
+            withObservationTracking {
+                _ = comments["reply-17", "1/code"]
+            } onChange: {
+                Issue.record("A sibling code block was invalidated")
+            }
+        }
+        observeRows()
+        comments.items.append(note)
+        #expect(changed.withLock { $0 } == [17])
+        #expect(comments["reply-17", "0/text"] == [note])
+        // Untouched observers from the first pass still watch their own rows.
+        changed.withLock { $0.removeAll() }
+        withObservationTracking {
+            _ = comments["reply-17", "0/text"]
+        } onChange: {
+            changed.withLock { $0.append(17) }
+        }
+        comments.remove(note.id)
+        #expect(changed.withLock { $0 } == [17])
+        #expect(comments["reply-17", "0/text"].isEmpty)
     }
 
     @Test func multilineQuotesIncludeBlankLines() {

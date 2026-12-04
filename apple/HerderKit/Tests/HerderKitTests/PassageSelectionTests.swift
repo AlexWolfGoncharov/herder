@@ -104,7 +104,8 @@ import Testing
         #expect((view.comment != nil) == paired)
     }
 
-    @Test func returnAddsACommentInALongSessionAndKeepsTheTranscriptResponsive() async throws {
+    @Test(.serialized, arguments: [true, false])
+    func returnAddsACommentInALongSessionAndKeepsTheTranscriptResponsive(readingEarlier: Bool) async throws {
         let directory = temporaryProfile()
         defer { try? FileManager.default.removeItem(at: directory) }
         guard case .opened(let fleet) = Profile.open(at: directory, client: "test") else {
@@ -112,14 +113,28 @@ import Testing
         }
         var script = Script(UUID().uuidString, host: "worker")
         let key = script.key
-        fleet.setMachinesForTesting([machine("worker", name: "Worker", sessions: [key.sessionId])])
-        let events = longSession(&script, turns: 100, rounds: 3)
-        fleet.applyForTesting(SessionUpdate(events: events, streaming: []), to: key)
+        var worker = machine("worker", name: "Worker", sessions: [key.sessionId])
+        worker.sessions[0].status = .running
+        worker.sessions[0].queue = (0..<10).map { index in
+            let agent = AgentMessage(senderSessionId: "child-\(index)", messageId: "m-\(index)",
+                                     hopCount: 1, permissionCeiling: .ask)
+            return QueuedPrompt(promptId: "q-\(index)", text: "Agent report \(index)",
+                                images: 0, by: nil, agentMessage: agent)
+        }
+        fleet.setMachinesForTesting([worker])
+        var events = longSession(&script, turns: 100, rounds: 3)
+        events.append(script.event(.turnStarted(turnId: "active")))
+        events.append(script.event(.sessionStatusChanged(status: .running, retryAt: nil)))
+        let streaming = Item(agentMessage: nil, parentCallId: nil, id: "progress", turnId: "active",
+                             body: .assistantMessage(text: "The retry worker reads the next report."))
+        fleet.applyForTesting(SessionUpdate(events: events, streaming: [streaming]), to: key)
+        #expect(fleet.session(key)?.turn == "active")
+        #expect(fleet.queue(of: key).count == 10)
         let drafts = PromptDrafts(directory: directory.appendingPathComponent("drafts"))
         let draftKey = PromptDrafts.key(key)
         let comments = drafts.passageComments(for: draftKey)
         let host = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: key, drafts: drafts) })
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 442, height: 420),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 442, height: 590),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
@@ -139,18 +154,23 @@ import Testing
         }
         _ = await eventually(within: 10) { passage(in: host) != nil }
         let initial = try #require(passage(in: host))
-        if let scroll = initial.enclosingScrollView {
-            let clip = scroll.contentView
-            let offset = clip.bounds.origin
-            clip.scroll(to: CGPoint(x: offset.x, y: max(0, offset.y - 180)))
-            scroll.reflectScrolledClipView(clip)
+        if readingEarlier {
+            let scroll = try #require(initial.enclosingScrollView)
+            for phase in [CGScrollPhase.began, .changed, .changed, .changed, .ended] {
+                let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                                 wheel1: phase == .changed ? 60 : 0, wheel2: 0, wheel3: 0))
+                event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+                scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+                try await Task.sleep(for: .milliseconds(16))
+            }
         }
         try await Task.sleep(for: .milliseconds(300))
         let view = try #require(passage(in: host))
         let scroll = try #require(transcript(in: host))
         let originalHeight = scroll.contentView.bounds.height
         window.makeFirstResponder(view)
-        let range = (view.string as NSString).range(of: "the retry worker reads")
+        let range = (view.string as NSString).range(of: "the retry worker reads", options: .caseInsensitive)
         view.setSelectedRange(range)
         let invoke = try #require(comments.selectionAction)
         invoke()
@@ -181,7 +201,7 @@ import Testing
         panel.sendEvent(enter)
         #expect(await eventually(within: 5) { drafts.load(draftKey)?.comments?.first?.comment == note })
         #expect(comments.items.count == 1)
-        #expect(comments.items.first?.quote == "the retry worker reads")
+        #expect(comments.items.first?.quote.lowercased() == "the retry worker reads")
         host.layoutSubtreeIfNeeded()
         // The chip takes visible space from the transcript and gives it back when removed.
         // Watching the viewport also catches an item saved without rendering its composer.
@@ -190,7 +210,7 @@ import Testing
             let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: image)
             let png = try #require(image.representation(using: .png, properties: [:]))
-            try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("passage-after-return.png"))
+            try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(readingEarlier ? "passage-after-return-earlier.png" : "passage-after-return-end.png"))
         }
         let offset = scroll.contentView.bounds.origin
         let clip = scroll.contentView
