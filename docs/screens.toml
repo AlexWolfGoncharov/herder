@@ -114,19 +114,19 @@ linux = "linux/src/new_session.rs:dialog"
 id = "draft-session"
 name = "A new session's empty chat"
 apple = "DraftSessionView"
-linux = { todo = "P26.41" }
+linux = "linux/src/draft.rs:DraftPage"
 
 [[screen]]
 id = "folder-browser"
 name = "Folder browser"
 apple = "FolderBrowser"
-linux = { todo = "P26.41" }
+linux = "linux/src/folders.rs:FolderBrowser"
 
 [[screen]]
 id = "skill-picker"
 name = "Skill mentions in the prompt"
 apple = "SkillPicker"
-linux = { todo = "P26.41" }
+linux = "linux/src/skill_picker.rs:SkillPicker"
 
 # A session
 

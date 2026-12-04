@@ -2860,3 +2860,204 @@ fn the_acts_for_banner_says_when_the_agents_act_for_someone_gone() {
     settle(Duration::from_millis(100));
     assert_eq!(window.session_view().acts_for_banner(), None);
 }
+
+#[gtk::test]
+fn a_dollar_in_the_prompt_offers_the_sessions_skills() {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |_, command| {
+        log.borrow_mut().push(command);
+        Box::pin(async { Ok(CommandResult::Applied) })
+    }));
+    let (status, update) = moment("chat");
+    let mut fleet = machines(status);
+    let skill = |name: &str| herder_protocol::SessionSkill {
+        name: name.to_owned(),
+        description: format!("About {name}"),
+        source: herder_protocol::SkillSource::Library,
+        path: None,
+    };
+    fleet[0].session_skills.insert(
+        SessionId::new("s-api"),
+        vec![skill("review-pr"), skill("deploy"), skill("prereview")],
+    );
+    window.show_machines(&fleet);
+    window.apply(&api(), &update);
+    window.open(&api());
+    let view = window.session_view();
+    assert_eq!(view.skills_offered(), None);
+    view.append_prompt("Please $rev");
+    assert_eq!(
+        view.skills_offered(),
+        Some(vec!["review-pr".to_owned(), "prereview".to_owned()])
+    );
+    // Return picks the first rather than sending.
+    view.press_in_prompt(gtk::gdk::Key::Return);
+    assert_eq!(view.prompt(), "Please $review-pr ");
+    assert_eq!(view.skills_offered(), None);
+    assert!(
+        sent.borrow()
+            .iter()
+            .all(|c| !matches!(c, CommandBody::SendPrompt { .. }))
+    );
+    view.append_prompt("$");
+    assert_eq!(view.skills_offered().map(|s| s.len()), Some(3));
+    view.press_in_prompt(gtk::gdk::Key::Escape);
+    assert_eq!(view.skills_offered(), None);
+}
+
+/// A window over the demo fleet with the api project on `box`, whose machine creates
+/// `s-new` and lists `listing`'s folders; the commands it was sent.
+fn drafting() -> (MainWindow, Rc<RefCell<Vec<CommandBody>>>) {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    window.set_sender(Rc::new(move |_, command| {
+        log.borrow_mut().push(command.clone());
+        Box::pin(async move {
+            Ok(match command {
+                CommandBody::CreateSession { .. } => CommandResult::SessionCreated {
+                    session_id: SessionId::new("s-new"),
+                },
+                CommandBody::ListDirectory { path } => listing(path),
+                _ => CommandResult::Applied,
+            })
+        })
+    }));
+    let mut fleet = machines(SessionStatus::Idle);
+    fleet[0]
+        .projects
+        .push(crate::lists::tests::project("p-api", "api"));
+    window.show_machines(&fleet);
+    (window, sent)
+}
+
+#[gtk::test]
+fn a_draft_starts_its_session_with_the_picked_mode_then_sends_the_first_message() {
+    let (window, sent) = drafting();
+    window.open_draft(crate::draft::Draft {
+        host_id: HostId::new("h1"),
+        project_id: Some(herder_protocol::ProjectId::new("p-api")),
+    });
+    assert!(window.shows_draft());
+    let page = window.draft_page();
+    let texts = page.texts();
+    for wanted in [
+        "What should we build in",
+        "box/api",
+        "Full access",
+        "claude-opus-5-5",
+        "box",
+        // The Claude account with the most room left.
+        "Claude (personal)",
+        "New worktree",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    page.pick("mode", "ask");
+    page.pick("account", "codex-work");
+    assert!(has(&page.texts(), "Codex default"), "{:?}", page.texts());
+    page.start_with("Add a health endpoint");
+    until("the prompt", || sent.borrow().len() == 2);
+    let sent = sent.borrow();
+    assert!(
+        matches!(
+            &sent[0],
+            CommandBody::CreateSession {
+                project_id: Some(project),
+                chat: false,
+                account_id: Some(account),
+                model: None,
+                permission_mode: Some(PermissionMode::Ask),
+                ..
+            } if project.as_str() == "p-api" && account.as_str() == "codex-work"
+        ),
+        "{:?}",
+        sent[0]
+    );
+    assert!(matches!(
+        &sent[1],
+        CommandBody::SendPrompt { session_id, text, .. }
+            if session_id.as_str() == "s-new" && text == "Add a health endpoint"
+    ));
+}
+
+#[gtk::test]
+fn a_chat_draft_asks_anything_and_a_machine_without_accounts_says_so() {
+    let (window, sent) = drafting();
+    let mut fleet = machines(SessionStatus::Idle);
+    fleet[0].accounts.clear();
+    window.show_machines(&fleet);
+    window.open_draft(crate::draft::Draft {
+        host_id: HostId::new("h1"),
+        project_id: None,
+    });
+    let page = window.draft_page();
+    assert!(has(&page.texts(), "Ask anything"));
+    assert!(!has(&page.texts(), "New worktree"));
+    page.start_with("hello");
+    assert!(
+        has(&page.texts(), "box has no account."),
+        "{:?}",
+        page.texts()
+    );
+    assert!(sent.borrow().is_empty());
+}
+
+/// A folder of `/home/dev` as its machine lists it: a file, a folder and a repository.
+fn listing(path: String) -> CommandResult {
+    CommandResult::Directory {
+        path: if path == "~" {
+            "/home/dev".to_owned()
+        } else {
+            path
+        },
+        entries: ["notes.txt", "Archive", "api"]
+            .into_iter()
+            .map(|name| herder_protocol::DirectoryEntry {
+                name: name.to_owned(),
+                is_dir: name != "notes.txt",
+                is_repo: name == "api",
+            })
+            .collect(),
+    }
+}
+
+#[gtk::test]
+fn the_folder_browser_lists_repositories_first_opens_folders_and_picks_repositories() {
+    adw::init().expect("libadwaita initializes");
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&sent);
+    let sender: crate::session_view::Sender = Rc::new(move |_, command| {
+        log.borrow_mut().push(command.clone());
+        Box::pin(async move {
+            Ok(match command {
+                CommandBody::ListDirectory { path } => listing(path),
+                _ => CommandResult::Applied,
+            })
+        })
+    });
+    let entry = gtk::Entry::new();
+    let browser = crate::folders::FolderBrowser::new(sender, HostId::new("h1"), &entry);
+    until("the home folder", || entry.text() == "/home/dev");
+    assert_eq!(browser.names(), ["api (repository)", "Archive"]);
+    browser.activate("api");
+    assert_eq!(entry.text(), "/home/dev/api");
+    browser.activate("Archive");
+    until("the archive", || entry.text() == "/home/dev/Archive");
+    // Typing the start of a name shows the folders it starts.
+    entry.set_text("/home/dev/Archive/ap");
+    assert_eq!(browser.names(), ["api (repository)"]);
+    let listed: Vec<String> = sent
+        .borrow()
+        .iter()
+        .filter_map(|c| match c {
+            CommandBody::ListDirectory { path } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(listed, ["~", "/home/dev/Archive"]);
+}
