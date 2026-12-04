@@ -17,7 +17,7 @@
 //!   or unlinking PRs.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -142,6 +142,15 @@ struct Composer {
 /// The machine, its connection and the user the acts-for banner asked the people for.
 type PeopleKey = (herder_protocol::HostId, bool, herder_protocol::UserId);
 
+/// The unsent composer contents of a session that is no longer displayed.
+#[derive(Default)]
+struct PromptDraft {
+    text: String,
+    cursor: i32,
+    anchor: i32,
+    images: Vec<Attached>,
+}
+
 /// What the view shows, as of the last update.
 struct State {
     key: Option<SessionKey>,
@@ -165,6 +174,7 @@ struct State {
     pending: Vec<(String, Vec<Attached>)>,
     /// The images the next prompt carries, in the order they were attached.
     attached: Vec<Attached>,
+    drafts: HashMap<SessionKey, PromptDraft>,
     /// The session's images, fetched for its prompts' thumbnails.
     gallery: Gallery,
     /// The bytes of the session's artifacts.
@@ -312,6 +322,7 @@ impl SessionView {
                 skills: Vec::new(),
                 pending: Vec::new(),
                 attached: Vec::new(),
+                drafts: HashMap::new(),
                 gallery: Gallery::new(Rc::clone(&fetch)),
                 artifacts: crate::artifacts::Store::new(fetch),
                 request: None,
@@ -500,6 +511,23 @@ impl SessionView {
         let mut state = self.state.borrow_mut();
         state.key = None;
         state.session = Session::default();
+        state.attached.clear();
+        drop(state);
+        self.restore_prompt(PromptDraft::default());
+    }
+
+    fn restore_prompt(&self, draft: PromptDraft) {
+        let buffer = self.composer.text.buffer();
+        // Undo in the new session must never recover another session's text.
+        buffer.begin_irreversible_action();
+        buffer.set_text(&draft.text);
+        buffer.end_irreversible_action();
+        buffer.select_range(
+            &buffer.iter_at_offset(draft.cursor),
+            &buffer.iter_at_offset(draft.anchor),
+        );
+        self.state.borrow_mut().attached = draft.images;
+        self.redraw_attached();
     }
 
     /// Shows `session` of `machine` as `key`, keeping what is drawn when it is the session
@@ -514,8 +542,26 @@ impl SessionView {
         recent: Vec<String>,
         latest: bool,
     ) {
+        let mut next_draft = None;
         {
             let mut state = self.state.borrow_mut();
+            if state.key.as_ref() != Some(key) {
+                let buffer = self.composer.text.buffer();
+                if let Some(previous) = state.key.clone()
+                    && (buffer.char_count() != 0 || !state.attached.is_empty())
+                {
+                    let draft = PromptDraft {
+                        text: buffer
+                            .text(&buffer.start_iter(), &buffer.end_iter(), true)
+                            .into(),
+                        cursor: buffer.cursor_position(),
+                        anchor: buffer.iter_at_mark(&buffer.selection_bound()).offset(),
+                        images: std::mem::take(&mut state.attached),
+                    };
+                    state.drafts.insert(previous, draft);
+                }
+                next_draft = Some(state.drafts.remove(key).unwrap_or_default());
+            }
             // The latest events and the whole session are drawn each from the start.
             if state.key.as_ref() != Some(key) || state.latest != latest {
                 state.key = Some(key.clone());
@@ -587,6 +633,9 @@ impl SessionView {
                 }
             }
             state.session = session.clone();
+        }
+        if let Some(draft) = next_draft {
+            self.restore_prompt(draft);
         }
         let running = self.state.borrow().session.running();
         self.queue.show(key, machine, running);
@@ -1699,8 +1748,13 @@ impl SessionView {
     /// as a toast.
     fn attach(&self, loading: impl Future<Output = Result<Attached, String>> + 'static) {
         let view = self.clone();
+        let key = self.key();
         glib::spawn_future_local(async move {
-            let result = loading.await.and_then(|attached| {
+            let loaded = loading.await;
+            if view.key() != key {
+                return;
+            }
+            let result = loaded.and_then(|attached| {
                 let carried: usize = view
                     .state
                     .borrow()
@@ -1736,6 +1790,7 @@ impl SessionView {
 
     /// Attaches the clipboard's image or image files, if it holds any; whether it did.
     fn paste_images(&self) -> bool {
+        let key = self.key();
         let clipboard = self.composer.text.clipboard();
         let formats = clipboard.formats();
         if formats.contains_type(gdk::FileList::static_type()) {
@@ -1746,7 +1801,9 @@ impl SessionView {
                     .await
                     .ok()
                     .and_then(|value| value.get::<gdk::FileList>().ok());
-                if let Some(files) = files {
+                if view.key() == key
+                    && let Some(files) = files
+                {
                     view.attach_files(files.files());
                 }
             });
@@ -1756,9 +1813,10 @@ impl SessionView {
             let view = self.clone();
             glib::spawn_future_local(async move {
                 match clipboard.read_texture_future().await {
-                    Ok(Some(texture)) => {
+                    Ok(Some(texture)) if view.key() == key => {
                         view.attach(async move { images::load_texture(&texture).await })
                     }
+                    Ok(Some(_)) => {}
                     _ => view.toast("The clipboard's image cannot be read."),
                 }
             });
@@ -1784,11 +1842,15 @@ impl SessionView {
             .build();
         let window = self.page.root().and_downcast::<gtk::Window>();
         let view = self.clone();
+        let key = self.key();
         glib::spawn_future_local(async move {
             let Ok(files) = dialog.open_multiple_future(window.as_ref()).await else {
                 // Dismissed.
                 return;
             };
+            if view.key() != key {
+                return;
+            }
             let files = (0..files.n_items())
                 .filter_map(|at| files.item(at).and_downcast::<gio::File>())
                 .collect();

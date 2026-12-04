@@ -3079,7 +3079,7 @@ fn passage_comments_reach_the_session_composer() {
         }
         None
     }
-    let (window, _) = open("chat");
+    let (window, sent) = open("chat");
     crate::theme::load();
     window.present();
     window.set_size(1100, 800);
@@ -3137,5 +3137,23 @@ fn passage_comments_reach_the_session_composer() {
             &std::path::Path::new(&dir).join("passage-comments-linux.png"),
         );
     }
+    let a_draft = view.prompt();
+    let a_cursor = buffer.cursor_position();
+    let other = SessionKey {
+        host_id: api().host_id,
+        session_id: SessionId::new("s-docs"),
+    };
+    window.open(&other);
+    assert_eq!(view.key(), Some(other.clone()));
+    assert_eq!(view.prompt(), "");
+    assert!(!buffer.can_undo());
+    view.append_prompt("Only for B");
+    view.press_in_prompt(gdk::Key::Return);
+    assert!(sent.borrow().iter().any(|command| matches!(command,
+        CommandBody::SendPrompt { session_id, text, .. } if session_id == &other.session_id && text == "Only for B"
+    )));
+    window.open(&api());
+    assert_eq!(view.prompt(), a_draft);
+    assert_eq!(buffer.cursor_position(), a_cursor);
     window.root().close();
 }

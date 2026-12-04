@@ -49,9 +49,6 @@ private struct SessionPane: View {
     /// The reader follows the transcript's end; see `FollowsEnd`. A jump to a block stops it.
     @State private var followsEnd = true
     @State private var find = TranscriptFind()
-    private var passageComments: PassageComments {
-        PromptDrafts.shared.passageComments(for: PromptDrafts.key(opened))
-    }
     /// The folded blocks shown open, by id; outside the rows, so a row drawn again keeps them.
     @State private var expanded: Set<String> = []
     /// Each artifact's page height as last measured, kept for the same reason.
@@ -61,6 +58,10 @@ private struct SessionPane: View {
         let model = fleet.session(key)
         let listed = fleet.listed(key)
         let summary = fleet.lists.projects.lazy.flatMap(\.sessions).first { $0.key == listed }
+        let passageComments = model.flatMap { model -> PassageComments? in
+            guard !showsTerminal, readOnly(model, summary) == nil else { return nil }
+            return PromptDrafts.shared.passageComments(for: PromptDrafts.key(opened))
+        }
         let blocks = fleet.transcript(key)
         let matches = find.shown ? find.matches(blocks) : []
         VStack(spacing: 0) {
@@ -180,7 +181,7 @@ private struct SessionPane: View {
         .task(id: key) { await fleet.showLatest(key) }
         .onDisappear { fleet.unwatch(opened) }
         // Its keys are the menu bar's; a fork pushed over it takes them.
-        .focusedSceneValue(\.sessionCommands, pushedFork == nil ? commands(model) : nil)
+        .focusedSceneValue(\.sessionCommands, pushedFork == nil ? commands(model, passageComments: passageComments) : nil)
         .navigationDestination(isPresented: Binding(
             get: { pushedFork != nil }, set: { if !$0 { pushedFork = nil } }
         )) {
@@ -340,7 +341,7 @@ private struct SessionPane: View {
     private func toggleFind() { find.shown.toggle() }
 
     /// The header buttons' actions, for the menu bar (`HerderCommands`), which holds their keys.
-    private func commands(_ model: SessionModel?) -> SessionCommands {
+    private func commands(_ model: SessionModel?, passageComments: PassageComments?) -> SessionCommands {
         #if os(macOS)
         let list: (() -> Void)? = { listHidden.toggle() }
         #else

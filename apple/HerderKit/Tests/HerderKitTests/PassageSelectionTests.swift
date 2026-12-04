@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Herder
 import SwiftUI
 import Testing
 @testable import HerderKit
@@ -68,6 +69,39 @@ import Testing
         comments.remove(comments.items[0].id)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         #expect(view.textStorage?.attribute(.underlineStyle, at: 6, effectiveRange: nil) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func onlyADrivableSessionOffersPassageComments(paired: Bool) async throws {
+        guard case .opened(let fleet) = Profile.open(at: temporaryProfile(), client: "test") else {
+            throw CancellationError()
+        }
+        var hub = machine("hub", name: "Hub", sessions: ["01A"], hosts: [
+            FleetHost(hostId: "worker", hostName: "Worker", online: false, lastSeen: "2026-01-01T00:00:00Z"),
+        ])
+        hub.sessions[0].hostId = "worker"
+        fleet.setMachinesForTesting(paired ? [machine("worker", name: "Worker", sessions: ["01A"])] : [hub])
+        var script = Script(host: paired ? "worker" : "hub")
+        let quote = "Check this passage"
+        let events = [script.event(created()), script.event(.turnStarted(turnId: "t")),
+                      script.event(.itemAdded(item: Item(agentMessage: nil, parentCallId: nil, id: "m", turnId: "t",
+                                                         body: .assistantMessage(text: quote)))),
+                      script.event(.turnCompleted(turnId: "t", usage: nil))]
+        fleet.applyForTesting(SessionUpdate(events: events, streaming: []), to: script.key)
+        let key = script.key
+        let host = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: key) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        func passage(in node: NSView) -> CodeCopyTextView? {
+            if let view = node as? CodeCopyTextView, view.string.contains(quote) { return view }
+            return node.subviews.lazy.compactMap { passage(in: $0) }.first
+        }
+        _ = await eventually { passage(in: host) != nil }
+        let view = try #require(passage(in: host))
+        #expect((view.comment != nil) == paired)
     }
 
     private func textView(in view: NSView) -> NSTextView? {

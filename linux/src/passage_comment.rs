@@ -88,12 +88,18 @@ pub fn attach(widget: &gtk::Widget, bottom: &gtk::Stack) {
         action.set_enabled(false);
         let weak_label = label.downgrade();
         let weak_action = action.downgrade();
-        bottom.connect_visible_child_name_notify(move |bottom| {
+        let handler = bottom.connect_visible_child_name_notify(move |bottom| {
             if let (Some(label), Some(action)) = (weak_label.upgrade(), weak_action.upgrade()) {
                 action.set_enabled(
                     bottom.visible_child_name().as_deref() == Some("composer")
                         && selected(&label).is_some(),
                 );
+            }
+        });
+        let stack = bottom.downgrade();
+        label.add_weak_ref_notify_local(move || {
+            if let Some(stack) = stack.upgrade() {
+                stack.disconnect(handler);
             }
         });
         let weak = label.downgrade();
@@ -211,6 +217,23 @@ mod tests {
             Some("> ````\n>   x\n> ```\n> > y\n> ````\n\nWhy?")
         );
     }
+    #[gtk::test]
+    fn removing_a_streamed_label_disconnects_its_stack_observer() {
+        let bottom = gtk::Stack::new();
+        let notify = gtk::glib::subclass::SignalId::lookup("notify", gtk::Stack::static_type())
+            .expect("notify signal");
+        let detail = Some(gtk::glib::Quark::from_str("visible-child-name"));
+        let observed =
+            || gtk::glib::signal::signal_has_handler_pending(&bottom, notify, detail, true);
+        assert!(!observed());
+        let label = gtk::Label::new(Some("Streaming"));
+        label.set_selectable(true);
+        attach(label.upcast_ref(), &bottom);
+        assert!(observed());
+        drop(label);
+        assert!(!observed());
+    }
+
     #[gtk::test]
     fn selection_action_opens_editor_and_emits_quoted_prompt() {
         use std::cell::RefCell;
