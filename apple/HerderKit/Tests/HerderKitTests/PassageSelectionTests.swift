@@ -105,7 +105,9 @@ import Testing
     }
 
     @Test func returnAddsACommentInALongSessionAndKeepsTheTranscriptResponsive() async throws {
-        guard case .opened(let fleet) = Profile.open(at: temporaryProfile(), client: "test") else {
+        let directory = temporaryProfile()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        guard case .opened(let fleet) = Profile.open(at: directory, client: "test") else {
             throw CancellationError()
         }
         var script = Script(UUID().uuidString, host: "worker")
@@ -113,10 +115,10 @@ import Testing
         fleet.setMachinesForTesting([machine("worker", name: "Worker", sessions: [key.sessionId])])
         let events = longSession(&script, turns: 100, rounds: 3)
         fleet.applyForTesting(SessionUpdate(events: events, streaming: []), to: key)
-        let drafts = PromptDrafts.shared
+        let drafts = PromptDrafts(directory: directory.appendingPathComponent("drafts"))
         let draftKey = PromptDrafts.key(key)
         let comments = drafts.passageComments(for: draftKey)
-        let host = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: key) })
+        let host = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: key, drafts: drafts) })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 442, height: 420),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = host
@@ -124,8 +126,6 @@ import Testing
         defer {
             window.orderOut(nil)
             window.contentView = nil
-            comments.items.removeAll()
-            drafts.save(.init(text: "", images: []), for: draftKey)
         }
         func transcript(in node: NSView) -> NSScrollView? {
             if let scroll = node as? NSScrollView,
@@ -147,6 +147,8 @@ import Testing
         }
         try await Task.sleep(for: .milliseconds(300))
         let view = try #require(passage(in: host))
+        let scroll = try #require(transcript(in: host))
+        let originalHeight = scroll.contentView.bounds.height
         window.makeFirstResponder(view)
         let range = (view.string as NSString).range(of: "the retry worker reads")
         view.setSelectedRange(range)
@@ -181,12 +183,23 @@ import Testing
         #expect(comments.items.count == 1)
         #expect(comments.items.first?.quote == "the retry worker reads")
         host.layoutSubtreeIfNeeded()
-        let scroll = try #require(initial.enclosingScrollView ?? view.enclosingScrollView ?? transcript(in: host))
+        // The chip takes visible space from the transcript and gives it back when removed.
+        // Watching the viewport also catches an item saved without rendering its composer.
+        #expect(await eventually(within: 2) { scroll.contentView.bounds.height < originalHeight - 20 })
+        if let directory = ProcessInfo.processInfo.environment["HERDER_SCREENSHOT_DIR"] {
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let png = try #require(image.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("passage-after-return.png"))
+        }
         let offset = scroll.contentView.bounds.origin
         let clip = scroll.contentView
         clip.scroll(to: CGPoint(x: offset.x, y: offset.y > 60 ? offset.y - 60 : offset.y + 60))
         scroll.reflectScrolledClipView(clip)
         #expect(await eventually(within: 2) { abs(clip.bounds.origin.y - offset.y) > 1 })
+        let added = try #require(comments.items.first)
+        comments.remove(added.id)
+        #expect(await eventually(within: 2) { abs(scroll.contentView.bounds.height - originalHeight) <= 1 })
     }
 
     private func textView(in view: NSView) -> NSTextView? {
