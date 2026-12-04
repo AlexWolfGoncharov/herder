@@ -33,7 +33,10 @@ fn open(name: &str) -> (MainWindow, Rc<RefCell<Vec<CommandBody>>>) {
     let log = Rc::clone(&sent);
     window.set_sender(Rc::new(move |host_id, command| {
         assert_eq!(host_id, HostId::new("h1"));
-        log.borrow_mut().push(command);
+        // Asked of every session someone prompted, for the acts-for banner.
+        if command != CommandBody::ListPeople {
+            log.borrow_mut().push(command);
+        }
         Box::pin(async { Ok(CommandResult::Applied) })
     }));
     let (status, update) = moment(name);
@@ -2811,4 +2814,49 @@ fn a_sub_agent_is_a_card_whose_page_shows_its_task_transcript_and_result() {
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
+}
+
+/// The api session, which `dev` prompted, on a machine whose people are `people`.
+pub fn acted_for(people: &'static [&'static str]) -> MainWindow {
+    adw::init().expect("libadwaita initializes");
+    let window = MainWindow::new(None);
+    window.set_sender(Rc::new(move |_, command| {
+        let reply = if command == CommandBody::ListPeople {
+            let people: Vec<serde_json::Value> = people
+                .iter()
+                .map(|id| {
+                    serde_json::json!({
+                        "person_id": id, "name": id, "role": "member",
+                        "passkeys": [], "devices": [],
+                    })
+                })
+                .collect();
+            serde_json::from_value(serde_json::json!({ "type": "people", "people": people }))
+                .expect("the people")
+        } else {
+            CommandResult::Applied
+        };
+        Box::pin(async move { Ok(reply) })
+    }));
+    let (status, update) = moment("chat");
+    window.show_machines(&machines(status));
+    window.apply(&api(), &update);
+    window.open(&api());
+    window
+}
+
+#[gtk::test]
+fn the_acts_for_banner_says_when_the_agents_act_for_someone_gone() {
+    let window = acted_for(&["alice"]);
+    let view = window.session_view();
+    until("the machine's people", || view.acts_for_banner().is_some());
+    assert_eq!(
+        view.acts_for_banner().as_deref(),
+        Some(
+            "Agents here act as dev, who isn't on box anymore. Send a prompt and they act as you."
+        )
+    );
+    let window = acted_for(&["alice", "dev"]);
+    settle(Duration::from_millis(100));
+    assert_eq!(window.session_view().acts_for_banner(), None);
 }

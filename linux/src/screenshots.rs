@@ -1704,3 +1704,49 @@ fn artifacts_screenshots() {
         "native-agent-running.png",
     );
 }
+
+/// The Board's extras over the demo fleet: the demo's band, the sort menu, the stalled-work
+/// line, the acts-for banner and the launch splash:
+/// `cargo test -p herder-gtk extras_screenshots -- --ignored` writes them to
+/// `docs/screenshots/linux-extras/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn extras_screenshots() {
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("linux-extras");
+    let window = demo_window(&client);
+    window.set_demo();
+    settle(Duration::from_millis(600));
+    capture(&window.root(), &dir.join("demo-banner.png"));
+
+    // devbox asleep with work open on it.
+    let mut machines = client.machines();
+    if let Some(devbox) = machines.iter_mut().find(|m| m.name == "devbox") {
+        devbox.connection = herder_client_core::ConnectionState::Disconnected {
+            error: "timed out".to_owned(),
+        };
+    }
+    window.show_machines(&machines);
+    window.flush();
+    settle(Duration::from_millis(600));
+    capture(&window.root(), &dir.join("stalled-work.png"));
+
+    window.open_sort_menu();
+    settle(Duration::from_millis(600));
+    capture(&window.sort_popover(), &dir.join("sort-menu.png"));
+
+    let acted = crate::view_tests::acted_for(&["alice"]);
+    acted.present();
+    acted.set_size(1100, 700);
+    settle(Duration::from_millis(1200));
+    capture(&acted.root(), &dir.join("acts-for.png"));
+
+    let splash = MainWindow::new(None);
+    splash.present();
+    splash.set_size(1100, 700);
+    splash.show_splash();
+    settle(Duration::from_millis(1350));
+    capture(&splash.root(), &dir.join("splash.png"));
+}

@@ -8,7 +8,7 @@ use herder_client_core::SessionUpdate;
 use herder_protocol::{
     AccountId, Answer, Answerer, ApprovalId, ApprovalOutcome, ErrorClass, EscalationReason, Event,
     EventBody, Item, ItemBody, ItemId, PermissionMode, Provider, PullRequest, QuestionId, Route,
-    SecretRequest, SecretStoreRequest, SessionId, SessionStatus, Timestamp, TurnId,
+    SecretRequest, SecretStoreRequest, SessionId, SessionStatus, Timestamp, TurnId, UserId,
 };
 
 /// One session as built from its events.
@@ -43,6 +43,8 @@ pub struct Session {
     /// When the running turn started; `None` between turns.
     pub turn_started: Option<Timestamp>,
     turn: Option<TurnId>,
+    /// The user its agents act for: whoever sent its latest prompt, or forked it.
+    pub acts_for: Option<UserId>,
     /// Approval requests nobody answered yet, oldest first.
     pub approvals: Vec<PendingApproval>,
     /// Questions nobody answered yet, oldest first.
@@ -171,6 +173,7 @@ impl Default for Session {
             streaming: Vec::new(),
             turn_started: None,
             turn: None,
+            acts_for: None,
             approvals: Vec::new(),
             questions: Vec::new(),
             tool_approvals: Vec::new(),
@@ -315,6 +318,11 @@ impl Session {
                 Some(notice(format!("checked out {branch}")))
             }
             EventBody::ItemAdded { item } => {
+                if matches!(item.body, ItemBody::UserMessage { .. })
+                    && let Some(by) = &event.by
+                {
+                    self.acts_for = Some(by.clone());
+                }
                 self.added.insert(item.id.clone(), at);
                 Some(Entry::Item(item.clone()))
             }
@@ -539,9 +547,12 @@ impl Session {
                 self.prs.retain(|pr| pr.number != *number);
                 Some(notice(format!("pull request #{number} unlinked")))
             }
-            EventBody::SessionForked { from_host, .. } => Some(Entry::Switch(format!(
-                "switched to this machine (from {from_host})"
-            ))),
+            EventBody::SessionForked { from_host, .. } => {
+                self.acts_for.clone_from(&event.by);
+                Some(Entry::Switch(format!(
+                    "switched to this machine (from {from_host})"
+                )))
+            }
             EventBody::ArtifactPublished {
                 title,
                 attachment,

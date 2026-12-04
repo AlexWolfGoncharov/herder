@@ -1202,4 +1202,7 @@ button.agent-card {
 
 .agent-box.pending-result {
   border-style: dashed;
+/* The launch splash, on the window's own ground. */
+.splash {
+  background-color: @window_bg_color;
 }

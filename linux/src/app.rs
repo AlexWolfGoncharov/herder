@@ -71,10 +71,17 @@ fn activate(
     }
     theme::load();
     let window = MainWindow::new(Some(app));
+    if demo {
+        window.set_demo();
+    }
+    window.show_splash();
     let client = if demo { open_demo() } else { open_client() };
     match client {
         Ok(client) => connect(app, &window, client),
-        Err(err) => window.show_error(&err),
+        Err(err) => {
+            window.show_error(&err);
+            window.hide_splash();
+        }
     }
     window.present();
     *opened.borrow_mut() = Some(window.clone());

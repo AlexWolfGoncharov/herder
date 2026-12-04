@@ -64,31 +64,31 @@ linux = "linux/src/window.rs:request_card"
 id = "board-sort"
 name = "Sort menu"
 apple = "BoardSortMenu"
-linux = { todo = "P26.40" }
+linux = "linux/src/window.rs:show_sort"
 
 [[screen]]
 id = "stalled-work"
 name = "Stalled work line"
 apple = "StalledWork"
-linux = { todo = "P26.40" }
+linux = "linux/src/window.rs:show_stalled_work"
 
 [[screen]]
 id = "acts-for"
 name = "Acts-for banner"
 apple = "ActsForBanner"
-linux = { todo = "P26.40" }
+linux = "linux/src/session_view.rs:redraw_acts_for"
 
 [[screen]]
 id = "demo-banner"
 name = "Demo banner"
 apple = "DemoBanner"
-linux = { todo = "P26.40" }
+linux = "linux/src/window.rs:set_demo"
 
 [[screen]]
 id = "splash"
 name = "Launch splash"
 apple = "Splash"
-linux = { todo = "P26.40" }
+linux = "linux/src/splash.rs:Splash"
 
 [[screen]]
 id = "welcome"

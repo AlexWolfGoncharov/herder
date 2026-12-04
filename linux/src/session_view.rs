@@ -69,6 +69,8 @@ const MODES: [PermissionMode; 4] = [
 #[derive(Clone)]
 pub struct SessionView {
     page: adw::NavigationPage,
+    /// Says the session's agents act for someone its machine no longer has.
+    acts_for: adw::Banner,
     title: adw::WindowTitle,
     status: gtk::Label,
     /// The session's actions: `link-pr`.
@@ -135,6 +137,9 @@ struct Composer {
     modes: gtk::ListBox,
 }
 
+/// The machine, its connection and the user the acts-for banner asked the people for.
+type PeopleKey = (herder_protocol::HostId, bool, herder_protocol::UserId);
+
 /// What the view shows, as of the last update.
 struct State {
     key: Option<SessionKey>,
@@ -175,6 +180,11 @@ struct State {
     heads: Vec<herder_protocol::SessionHead>,
     /// Where it stands, for a failure's card.
     situation: Situation,
+    /// The user the session's agents act for, its primary's for a child.
+    acts_for: Option<herder_protocol::UserId>,
+    /// The people of the machine, by id, as it listed them for `acts_for`'s machine,
+    /// connection and user; asked again when one of them changes.
+    people: Option<(PeopleKey, Option<Vec<String>>)>,
 }
 
 impl SessionView {
@@ -293,6 +303,8 @@ impl SessionView {
                     waiting: HashSet::new(),
                 },
                 latest: false,
+                acts_for: None,
+                people: None,
                 pending: Vec::new(),
                 attached: Vec::new(),
                 gallery: Gallery::new(Rc::clone(&fetch)),
@@ -389,6 +401,8 @@ impl SessionView {
         header.pack_end(&inspect);
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
+        let acts_for = adw::Banner::new("");
+        view.add_top_bar(&acts_for);
         view.add_top_bar(
             &adw::Clamp::builder()
                 .maximum_size(860)
@@ -406,6 +420,7 @@ impl SessionView {
 
         let this = Self {
             page,
+            acts_for,
             title,
             status,
             actions,
@@ -561,6 +576,7 @@ impl SessionView {
         }
         let running = self.state.borrow().session.running();
         self.queue.show(key, machine, running);
+        self.redraw_acts_for(machine);
         self.redraw_transcript();
         self.find.search();
         self.checkpoints.refresh();
@@ -578,6 +594,75 @@ impl SessionView {
                 adjustment.set_value(adjustment.upper() - adjustment.page_size());
             });
         }
+    }
+
+    /// Who the session's agents act for, its primary's for a child; set before [`Self::show`].
+    pub fn set_acts_for(&self, acts_for: Option<herder_protocol::UserId>) {
+        self.state.borrow_mut().acts_for = acts_for;
+    }
+
+    /// Shows the acts-for banner when the agents act for someone `machine` no longer has,
+    /// asking it for its people when connected, and again as its connection or the user
+    /// changes.
+    // screen: acts-for
+    fn redraw_acts_for(&self, machine: &Machine) {
+        let connected = machine.connection == herder_client_core::ConnectionState::Connected;
+        let (asking, sender) = {
+            let mut state = self.state.borrow_mut();
+            let Some(user) = state.acts_for.clone() else {
+                state.people = None;
+                drop(state);
+                self.acts_for.set_revealed(false);
+                return;
+            };
+            let key = (machine.host_id.clone(), connected, user.clone());
+            let asking = connected && state.people.as_ref().is_none_or(|(asked, _)| *asked != key);
+            if asking {
+                state.people = Some((key, None));
+            }
+            let gone = state
+                .people
+                .as_ref()
+                .and_then(|(_, people)| people.as_ref())
+                .is_some_and(|people| !people.iter().any(|id| *id == user.as_str()));
+            self.acts_for
+                .set_title(&acts_for_title(&user, &machine.name));
+            self.acts_for.set_revealed(gone);
+            (
+                asking.then(|| state.people.clone()).flatten(),
+                state.sender.clone(),
+            )
+        };
+        let (Some((key, _)), Some(sender)) = (asking, sender) else {
+            return;
+        };
+        let reply = sender(machine.host_id.clone(), CommandBody::ListPeople);
+        let (view, name) = (self.clone(), machine.name.clone());
+        glib::spawn_future_local(async move {
+            let Ok(CommandResult::People { people }) = reply.await else {
+                return;
+            };
+            let ids: Vec<String> = people.iter().map(|p| p.person_id.to_string()).collect();
+            let user = key.2.clone();
+            let gone = !ids.iter().any(|id| *id == user.as_str());
+            {
+                let mut state = view.state.borrow_mut();
+                if state.people.as_ref().map(|(asked, _)| asked) != Some(&key) {
+                    return;
+                }
+                state.people = Some((key, Some(ids)));
+            }
+            view.acts_for.set_title(&acts_for_title(&user, &name));
+            view.acts_for.set_revealed(gone);
+        });
+    }
+
+    /// Whether the acts-for banner shows, and what it says.
+    #[cfg(test)]
+    pub fn acts_for_banner(&self) -> Option<String> {
+        self.acts_for
+            .is_revealed()
+            .then(|| self.acts_for.title().to_string())
     }
 
     fn context<'a>(
@@ -2634,6 +2719,14 @@ fn command_view(command: &str) -> gtk::Widget {
         .css_classes(["command"])
         .build();
     scroller.upcast()
+}
+
+/// What the acts-for banner says of `user`, gone from the machine `machine`.
+fn acts_for_title(user: &herder_protocol::UserId, machine: &str) -> String {
+    format!(
+        "Agents here act as {user}, who isn't on {machine} anymore. Send a prompt and they act \
+         as you."
+    )
 }
 
 /// Why a request is the user's, or that it went to the primary session first.
