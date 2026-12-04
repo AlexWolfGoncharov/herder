@@ -3478,6 +3478,37 @@
           "required": [
             "type"
           ]
+        },
+        {
+          "description": "On a hub, push notifications about sessions to this device through APNs\n([`crate::push`]), replacing any registration it made before; any client device.\nAnswered with `applied`. Revoking the device drops it. Refused with `bad_request` for\na token that is not hex or an empty topic, and `unsupported` on a daemon that is not a\nhub.",
+          "type": "object",
+          "properties": {
+            "registration": {
+              "description": "Where to push.",
+              "$ref": "#/$defs/PushRegistration"
+            },
+            "type": {
+              "type": "string",
+              "const": "register_push"
+            }
+          },
+          "required": [
+            "type",
+            "registration"
+          ]
+        },
+        {
+          "description": "On a hub, stop pushing to this device; any client device. Answered with `applied`.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unregister_push"
+            }
+          },
+          "required": [
+            "type"
+          ]
         }
       ]
     },
@@ -5446,6 +5477,44 @@
         "ci",
         "review",
         "mergeable"
+      ]
+    },
+    "PushEnvironment": {
+      "description": "An APNs environment.",
+      "oneOf": [
+        {
+          "description": "`api.push.apple.com`: App Store and TestFlight builds.",
+          "type": "string",
+          "const": "production"
+        },
+        {
+          "description": "`api.sandbox.push.apple.com`: builds signed for development.",
+          "type": "string",
+          "const": "sandbox"
+        }
+      ]
+    },
+    "PushRegistration": {
+      "description": "Where a hub sends a device's push notifications, given with `register_push`.",
+      "type": "object",
+      "properties": {
+        "environment": {
+          "description": "The APNs environment the token belongs to.",
+          "$ref": "#/$defs/PushEnvironment"
+        },
+        "token": {
+          "description": "The device token APNs gave the app, as hex.",
+          "type": "string"
+        },
+        "topic": {
+          "description": "The app's bundle id, which its notifications are addressed to (`apns-topic`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "environment",
+        "topic"
       ]
     },
     "QuestionId": {

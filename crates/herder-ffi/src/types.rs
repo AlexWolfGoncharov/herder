@@ -24,14 +24,15 @@ use herder_protocol::{
     PasskeyKey, PasskeyRegistration, PermissionMode, PersonCard, PersonId, PersonInfo,
     PersonPasskey, PrState, Pressure, Project, ProjectDiscovery, ProjectId, PromptFile, PromptId,
     Provider, ProviderBinary, ProviderLogin, ProviderLoginState, ProviderReload, ProviderStatus,
-    PullRequest, QuestionId, QueuedPrompt, RefusedPasskey, RegistrationResponse, Relay, RelayGrant,
-    RemoteAccess, RemoteAccessSettings, ResourceSettings, ReviewStatus, Role, Route, RouteState,
-    RouteStatus, SecretAccess, SecretInfo, SecretRef, SecretRequest, SecretSet, SecretStoreRequest,
-    SecretValue, SessionHead, SessionId, SessionOrigin, SessionSkill, SessionStatus, SessionUsage,
-    SignIn, SignInRefusal, SkillFile, SkillReload, SkillSource, SkillsStatus, TelemetrySettings,
-    Terminal, TerminalId, TerminalPurpose, ThreadLink, Timestamp, TitleSettings, TitleSource,
-    TurnError, TurnId, TurnUsage, UpdateStage, UpdateWhen, UsagePeriod, UsageTotal, UsageWindow,
-    UserDevice, UserId, UserInfo, WireGuardEnrollment, WireGuardOffer, WireGuardSettings,
+    PullRequest, PushEnvironment, PushRegistration, QuestionId, QueuedPrompt, RefusedPasskey,
+    RegistrationResponse, Relay, RelayGrant, RemoteAccess, RemoteAccessSettings, ResourceSettings,
+    ReviewStatus, Role, Route, RouteState, RouteStatus, SecretAccess, SecretInfo, SecretRef,
+    SecretRequest, SecretSet, SecretStoreRequest, SecretValue, SessionHead, SessionId,
+    SessionOrigin, SessionSkill, SessionStatus, SessionUsage, SignIn, SignInRefusal, SkillFile,
+    SkillReload, SkillSource, SkillsStatus, TelemetrySettings, Terminal, TerminalId,
+    TerminalPurpose, ThreadLink, Timestamp, TitleSettings, TitleSource, TurnError, TurnId,
+    TurnUsage, UpdateStage, UpdateWhen, UsagePeriod, UsageTotal, UsageWindow, UserDevice, UserId,
+    UserInfo, WireGuardEnrollment, WireGuardOffer, WireGuardSettings,
 };
 use serde_json::Value as Json;
 
@@ -1049,6 +1050,23 @@ pub enum CommandBody {
     },
     UnenrollWireGuard,
     GetRelayToken,
+    RegisterPush {
+        registration: PushRegistration,
+    },
+    UnregisterPush,
+}
+
+#[uniffi::remote(Record)]
+pub struct PushRegistration {
+    pub token: String,
+    pub environment: PushEnvironment,
+    pub topic: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum PushEnvironment {
+    Production,
+    Sandbox,
 }
 
 #[uniffi::remote(Record)]

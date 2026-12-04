@@ -1399,7 +1399,9 @@
                   "set_remote_access",
                   "enroll_wire_guard",
                   "unenroll_wire_guard",
-                  "get_relay_token"
+                  "get_relay_token",
+                  "register_push",
+                  "unregister_push"
                 ]
               }
             },

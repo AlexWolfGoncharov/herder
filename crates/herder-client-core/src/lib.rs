@@ -192,9 +192,9 @@ use std::time::Duration;
 use herder_protocol::{
     Account, AccountId, ApprovalRequest, AwsProfile, Command, CommandBody, CommandId,
     CommandResult, ErrorCode, ErrorInfo, Event, FailoverSettings, FleetHost, HostId, HostResources,
-    HubStatus, Item, PasskeyAssertion, PasskeyChallenge, PersonId, Project, Provider, RelayGrant,
-    Role, SessionHead, SessionId, SessionSkill, SessionUsage, SignInRefusal, SkillsStatus,
-    Terminal, TerminalId, Timestamp, UpdateStage, UserId,
+    HubStatus, Item, PasskeyAssertion, PasskeyChallenge, PersonId, Project, Provider,
+    PushRegistration, RelayGrant, Role, SessionHead, SessionId, SessionSkill, SessionUsage,
+    SignInRefusal, SkillsStatus, Terminal, TerminalId, Timestamp, UpdateStage, UserId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -560,6 +560,10 @@ struct Inner {
     /// When each machine was last asked for a token for its Cloudflare relay: on which of
     /// its connections, and when.
     relay_asked: Mutex<HashMap<HostId, (u32, Instant)>>,
+    /// Where the app has hubs push this device's notifications ([`Client::set_push`]).
+    push: Mutex<Option<PushRegistration>>,
+    /// What each hub was last told of [`Inner::push`]: on which of its connections, and what.
+    push_sent: Mutex<HashMap<HostId, (u32, Option<PushRegistration>)>>,
 }
 
 impl Drop for Inner {
@@ -642,6 +646,8 @@ impl Client {
             stop,
             demo: false,
             relay_asked: Mutex::default(),
+            push: Mutex::default(),
+            push_sent: Mutex::default(),
         });
         tokio::spawn(follow_profile(
             Arc::downgrade(&inner),
@@ -675,6 +681,8 @@ impl Client {
                 stop,
                 demo: true,
                 relay_asked: Mutex::default(),
+                push: Mutex::default(),
+                push_sent: Mutex::default(),
             }),
         }
     }
@@ -1099,6 +1107,23 @@ impl Client {
             Ok(())
         })?;
         self.inner.changed.send_modify(|version| *version += 1);
+        Ok(())
+    }
+
+    /// Has every hub this device is signed in to push its notifications about sessions to
+    /// `registration` (`register_push`), or stop with `None` (`unregister_push`): each hub
+    /// connected now at once, any other once it connects, and each again on every new
+    /// connection. It is kept in memory only, so the app sets it on every launch. A machine
+    /// that is not a hub is not asked.
+    pub async fn set_push(&self, registration: Option<PushRegistration>) -> Result<(), Error> {
+        self.live()?;
+        *self
+            .inner
+            .push
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = registration;
+        let machines = self.lock().clone();
+        keep_push(&self.inner, &machines);
         Ok(())
     }
 
@@ -1925,6 +1950,7 @@ async fn follow_profile(inner: Weak<Inner>, stop: CancellationToken) {
         inner.keep_vpn_routes(&mut machines);
         inner.tunnels.close_idle();
         renew_relay_tokens(&inner, &machines);
+        keep_push(&inner, &machines);
     }
 }
 
@@ -1977,6 +2003,50 @@ fn renew_relay_tokens(inner: &Arc<Inner>, machines: &[Arc<Supervisor>]) {
             if let Some(inner) = weak.upgrade() {
                 let mut machines = inner.lock();
                 inner.keep_relay_grant(&mut machines, &machine.saved.host_id, grant);
+            }
+        });
+    }
+}
+
+/// Tells each connected hub where to push this device's notifications ([`Client::set_push`])
+/// when it was not told yet on this connection, or was told something else. A hub that never
+/// heard of a registration is not told there is none. A failure is logged and left until the
+/// next connection; an older hub that does not push refuses it as unknown.
+fn keep_push(inner: &Arc<Inner>, machines: &[Arc<Supervisor>]) {
+    let push = inner
+        .push
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    for machine in machines {
+        // Only a hub pushes; it says it is one with its status.
+        let view = machine.view();
+        if view.connection != ConnectionState::Connected || view.hub.is_none() {
+            continue;
+        }
+        let connection = machine.connections();
+        {
+            let mut sent = inner
+                .push_sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let due = match sent.get(&machine.saved.host_id) {
+                None => push.is_some(),
+                Some((on, told)) => *told != push || (*on != connection && push.is_some()),
+            };
+            if !due {
+                continue;
+            }
+            sent.insert(machine.saved.host_id.clone(), (connection, push.clone()));
+        }
+        let body = match push.clone() {
+            Some(registration) => CommandBody::RegisterPush { registration },
+            None => CommandBody::UnregisterPush,
+        };
+        let machine = Arc::clone(machine);
+        tokio::spawn(async move {
+            if let Err(err) = once(&machine, body).await {
+                warn!(hub = %machine.saved.host_id, "cannot register for push notifications: {err}");
             }
         });
     }

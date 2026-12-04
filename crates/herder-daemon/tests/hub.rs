@@ -1808,6 +1808,39 @@ async fn a_hub_offers_no_remote_access_until_it_is_set_up() {
     }
 }
 
+/// A client registers for push notifications with its hub once connected, on the device it
+/// paired as, and drops the registration when it stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_registers_for_push_with_its_hub() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hub = Hub::start(&tmp.path().join("hub"), 0).await;
+    let client = Client::open(
+        tmp.path().join("client").display().to_string(),
+        "test".into(),
+    )
+    .unwrap();
+    hub.join(&client).await;
+    let registration = herder_protocol::PushRegistration {
+        token: "00ff".into(),
+        environment: herder_protocol::PushEnvironment::Production,
+        topic: "sh.herder.Herder".into(),
+    };
+    client.set_push(Some(registration.clone())).await.unwrap();
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while hub.auth.push_registrations().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never registered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let registered = hub.auth.push_registrations();
+    assert_eq!(registered.len(), 1);
+    assert_eq!(registered[0].1, registration);
+    client.set_push(None).await.unwrap();
+    while !hub.auth.push_registrations().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never unregistered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_without_its_key_keeps_working_but_hands_out_no_secrets() {
     let tmp = tempfile::tempdir().unwrap();

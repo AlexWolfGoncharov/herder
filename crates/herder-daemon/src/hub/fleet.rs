@@ -420,6 +420,15 @@ impl Backend for Fleet {
                 self.auth.unenroll_wireguard(&identity.device_id)?;
                 Ok(CommandResult::Applied)
             }
+            CommandBody::RegisterPush { registration } => {
+                self.auth
+                    .set_push(&identity.device_id, Some(registration))?;
+                Ok(CommandResult::Applied)
+            }
+            CommandBody::UnregisterPush => {
+                self.auth.set_push(&identity.device_id, None)?;
+                Ok(CommandResult::Applied)
+            }
             _ => Err(error(
                 ErrorCode::BadRequest,
                 "not a command for this device".into(),
@@ -603,6 +612,8 @@ fn target(command: &CommandBody) -> Option<&SessionId> {
         | CommandBody::EnrollWireGuard { .. }
         | CommandBody::UnenrollWireGuard
         | CommandBody::GetRelayToken
+        | CommandBody::RegisterPush { .. }
+        | CommandBody::UnregisterPush
         | CommandBody::GetUsageSummary { .. }
         | CommandBody::GetHubUsage { .. }
         | CommandBody::LinkHub { .. }

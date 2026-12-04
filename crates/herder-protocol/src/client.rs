@@ -1290,4 +1290,15 @@ pub enum CommandBody {
     /// any client device. Answered with `relay_token`. Refused with `unsupported` while the
     /// relay is not up.
     GetRelayToken,
+    /// On a hub, push notifications about sessions to this device through APNs
+    /// ([`crate::push`]), replacing any registration it made before; any client device.
+    /// Answered with `applied`. Revoking the device drops it. Refused with `bad_request` for
+    /// a token that is not hex or an empty topic, and `unsupported` on a daemon that is not a
+    /// hub.
+    RegisterPush {
+        /// Where to push.
+        registration: crate::PushRegistration,
+    },
+    /// On a hub, stop pushing to this device; any client device. Answered with `applied`.
+    UnregisterPush,
 }
