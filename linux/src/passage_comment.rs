@@ -170,7 +170,20 @@ fn show_editor(label: &gtk::Label, quote: String) {
     dialog.add_responses(&[("cancel", "Cancel"), ("add", "Add Comment")]);
     dialog.set_default_response(Some("add"));
     dialog.set_close_response("cancel");
+    let editor = dialog.downgrade();
+    entry.connect_activate(move |entry| {
+        // Return belongs to this editor, even if another window owns the default action.
+        entry.stop_signal_emission_by_name("activate");
+        if let Some(editor) = editor.upgrade() {
+            editor.emit_by_name::<()>("response", &[&"add"]);
+            editor.close();
+        }
+    });
+    let responded = std::cell::Cell::new(false);
     dialog.connect_response(None, move |_, response| {
+        if responded.replace(true) {
+            return;
+        }
         if response == "add"
             && let Some(text) = prompt(&quote, &entry.text(), label.has_css_class("code"))
         {
@@ -257,9 +270,12 @@ mod tests {
             .expect("paragraph");
         let output = Rc::new(RefCell::new(String::new()));
         let captured = output.clone();
+        let count = Rc::new(std::cell::Cell::new(0));
+        let calls = count.clone();
         let actions = gio::SimpleActionGroup::new();
         let action = gio::SimpleAction::new("comment", Some(gtk::glib::VariantTy::STRING));
         action.connect_activate(move |_, value| {
+            calls.set(calls.get() + 1);
             *captured.borrow_mut() = value.and_then(|v| v.str()).expect("prompt").to_owned();
         });
         actions.add_action(&action);
@@ -301,6 +317,11 @@ mod tests {
             .emit_activate();
         crate::screenshots::settle(std::time::Duration::from_millis(100));
         assert_eq!(&*output.borrow(), "> 😀second\n\nExplain this");
+        assert_eq!(count.get(), 1);
+        // A repeated activation while dismissal finishes cannot add the same quote twice.
+        entry.emit_activate();
+        crate::screenshots::settle(std::time::Duration::from_millis(100));
+        assert_eq!(count.get(), 1);
         bottom.set_visible_child_name("question");
         open_selection_menu(&label);
         label
