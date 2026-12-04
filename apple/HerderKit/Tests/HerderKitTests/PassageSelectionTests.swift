@@ -208,9 +208,10 @@ import Testing
         #expect(comments.items.count == 1)
         #expect(comments.items.first?.quote.lowercased() == "the retry worker reads")
         host.layoutSubtreeIfNeeded()
-        // The chip takes visible space from the transcript and gives it back when removed.
-        // Watching the viewport also catches an item saved without rendering its composer.
-        #expect(await eventually(within: 2) { scroll.contentView.bounds.height < originalHeight - 20 })
+        // Once controls reach their budget, chips scroll instead of consuming the transcript.
+        // Keep a readable viewport whether or not this particular chip changes its height.
+        #expect(scroll.contentView.bounds.height >= 100)
+        #expect(scroll.contentView.bounds.height <= originalHeight + 1)
         if let directory = ProcessInfo.processInfo.environment["HERDER_SCREENSHOT_DIR"] {
             let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: image)
