@@ -70,7 +70,6 @@ struct PassageCommentChips: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(comments.items) { item in
                 HStack(alignment: .top, spacing: 8) {
-                    Rectangle().fill(Theme.action).frame(width: 2)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.preview).font(Theme.meta).foregroundStyle(Theme.secondary).lineLimit(3)
                         if !item.comment.isEmpty {
@@ -85,6 +84,8 @@ struct PassageCommentChips: View {
                     .accessibilityLabel("Remove comment: \(item.preview)")
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(Theme.action).frame(width: 2) }
                 .padding(8).background(Theme.raised, in: .rect(cornerRadius: 8))
             }
         }

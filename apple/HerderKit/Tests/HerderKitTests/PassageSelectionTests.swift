@@ -104,6 +104,91 @@ import Testing
         #expect((view.comment != nil) == paired)
     }
 
+    @Test func returnAddsACommentInALongSessionAndKeepsTheTranscriptResponsive() async throws {
+        guard case .opened(let fleet) = Profile.open(at: temporaryProfile(), client: "test") else {
+            throw CancellationError()
+        }
+        var script = Script(UUID().uuidString, host: "worker")
+        let key = script.key
+        fleet.setMachinesForTesting([machine("worker", name: "Worker", sessions: [key.sessionId])])
+        let events = longSession(&script, turns: 100, rounds: 3)
+        fleet.applyForTesting(SessionUpdate(events: events, streaming: []), to: key)
+        let drafts = PromptDrafts.shared
+        let draftKey = PromptDrafts.key(key)
+        let comments = drafts.passageComments(for: draftKey)
+        let host = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: key) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 442, height: 420),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            comments.items.removeAll()
+            drafts.save(.init(text: "", images: []), for: draftKey)
+        }
+        func transcript(in node: NSView) -> NSScrollView? {
+            if let scroll = node as? NSScrollView,
+               (scroll.documentView?.frame.height ?? 0) > scroll.frame.height * 2 { return scroll }
+            return node.subviews.lazy.compactMap { transcript(in: $0) }.first
+        }
+        func passage(in node: NSView) -> CodeCopyTextView? {
+            if let view = node as? CodeCopyTextView, view.comment != nil,
+               view.string.contains("retry worker"), !view.visibleRect.isEmpty { return view }
+            return node.subviews.lazy.compactMap { passage(in: $0) }.first
+        }
+        _ = await eventually(within: 10) { passage(in: host) != nil }
+        let initial = try #require(passage(in: host))
+        if let scroll = initial.enclosingScrollView {
+            let clip = scroll.contentView
+            let offset = clip.bounds.origin
+            clip.scroll(to: CGPoint(x: offset.x, y: max(0, offset.y - 180)))
+            scroll.reflectScrolledClipView(clip)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let view = try #require(passage(in: host))
+        window.makeFirstResponder(view)
+        let range = (view.string as NSString).range(of: "the retry worker reads")
+        view.setSelectedRange(range)
+        let invoke = try #require(comments.selectionAction)
+        invoke()
+        func fieldEditor() -> NSTextView? {
+            for editorWindow in NSApplication.shared.windows where editorWindow.isVisible {
+                if let editor = editorWindow.firstResponder as? NSTextView, editor.isFieldEditor,
+                   let field = editor.delegate as? NSTextField, field.placeholderString == "Add a comment…" {
+                    return editor
+                }
+            }
+            return nil
+        }
+        _ = await eventually(within: 4) { fieldEditor() != nil }
+        let editor = try #require(fieldEditor())
+        let note = "Local regression – keep this in the composer."
+        editor.insertText(note, replacementRange: editor.selectedRange())
+        let panel = try #require(editor.window)
+        let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        withObservationTracking {
+            _ = comments.items
+        } onChange: {
+            MainActor.assumeIsolated {
+                #expect(!panel.isVisible, "Release the editor anchor before the chip resizes the transcript")
+            }
+        }
+        panel.sendEvent(enter)
+        #expect(await eventually(within: 5) { drafts.load(draftKey)?.comments?.first?.comment == note })
+        #expect(comments.items.count == 1)
+        #expect(comments.items.first?.quote == "the retry worker reads")
+        host.layoutSubtreeIfNeeded()
+        let scroll = try #require(initial.enclosingScrollView ?? view.enclosingScrollView ?? transcript(in: host))
+        let offset = scroll.contentView.bounds.origin
+        let clip = scroll.contentView
+        clip.scroll(to: CGPoint(x: offset.x, y: offset.y > 60 ? offset.y - 60 : offset.y + 60))
+        scroll.reflectScrolledClipView(clip)
+        #expect(await eventually(within: 2) { abs(clip.bounds.origin.y - offset.y) > 1 })
+    }
+
     private func textView(in view: NSView) -> NSTextView? {
         if let text = view as? NSTextView { return text }
         return view.subviews.lazy.compactMap { textView(in: $0) }.first
