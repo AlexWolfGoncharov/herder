@@ -138,6 +138,8 @@ linux = "linux/src/session_view.rs:SessionView"
 
 [[screen]]
 id = "composer"
+# Apple selection comments are covered by PassageCommentScreenshotTests, including the
+# session's anchored field. Linux selection-comment parity is outside this Apple-only change.
 name = "Composer"
 apple = "ComposerBox"
 linux = "linux/src/session_view.rs:Composer"

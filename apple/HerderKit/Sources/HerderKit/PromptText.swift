@@ -73,3 +73,18 @@ enum PromptText {
         }
     }
 }
+
+/// Pending comments are plain prompt text by the time they reach the session or its queue.
+extension PromptText {
+    static func commenting(_ text: String, comments: [PassageComment]) -> String {
+        let blocks = comments.map { item in
+            let quote = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+            let comment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+            return quote + (comment.isEmpty ? "" : "\n" + comment)
+        }
+        return (blocks + (text.isEmpty ? [] : [text])).joined(separator: "\n\n")
+    }
+}

@@ -49,6 +49,7 @@ private struct SessionPane: View {
     /// The reader follows the transcript's end; see `FollowsEnd`. A jump to a block stops it.
     @State private var followsEnd = true
     @State private var find = TranscriptFind()
+    @State private var passageComments = PassageComments()
     /// The folded blocks shown open, by id; outside the rows, so a row drawn again keeps them.
     @State private var expanded: Set<String> = []
     /// Each artifact's page height as last measured, kept for the same reason.
@@ -152,6 +153,7 @@ private struct SessionPane: View {
         .environment(\.prLinks, PRLinks(linkablePRs))
         .environment(\.transcriptExpanded, $expanded)
         .environment(\.pageHeights, pageHeights)
+        .environment(\.passageComments, passageComments)
         .background(.ground)
         .overlay(alignment: .trailing) { EmptyView() }
         .safeAreaInset(edge: .trailing, spacing: 0) {
@@ -166,6 +168,7 @@ private struct SessionPane: View {
             followsEnd = true
             showsTerminal = false
             find = TranscriptFind()
+            passageComments = PassageComments()
             expanded = []
             pageHeights = PageHeights()
             showsPRs = false

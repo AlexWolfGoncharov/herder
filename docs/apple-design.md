@@ -857,6 +857,15 @@ list pane's title and the sidebar's top bar.
 - The transcript follows new output from the bottom; scrolled up, it stays put and returns to
   where it was left (`TranscriptScroll`, `FollowsGrowth`).
 
+Assistant passages use native text selection (`TranscriptText`). **Comment** appears beside a
+Mac selection and in its context menu, or in the iOS selection menu. It opens a compact field
+anchored to that passage; Return adds it and Escape cancels. Pending comments highlight their
+exact range and appear above the composer's text as removable quote blocks. The preview is
+shortened at 160 characters; sending prepends each full Markdown quote and comment to the
+ordinary prompt, including queued prompts. Comments are local to the open session view.
+`PassageCommentScreenshotTests` draws this state at 390 and 680 points, in light and dark.
+This selection accessory is part of the session and composer screens, not a separate page.
+
 ### 5.2.1 Turn failures (`FailureCard`, P14.8)
 
 A failed turn is one card with its fix, not a line per attempt. The card that stands sits at

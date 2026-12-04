@@ -26,6 +26,12 @@ struct TranscriptText: View {
     var alignment: NSTextAlignment = .natural
     /// The most lines it shows, the last cut short; all of them if `nil`.
     var lineLimit: Int?
+    @Environment(\.passageComments) private var comments
+    @Environment(\.commentMessage) private var message
+    @Environment(\.commentSegment) private var segment
+    @State private var selection: PassageComment?
+    @State private var selectionRect = CGRect.zero
+    @State private var commenting = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
 
@@ -34,9 +40,40 @@ struct TranscriptText: View {
                                    lineSpacing: lineSpacing, color: PlatformColor(color), alignment: alignment,
                                    dark: scheme == .dark, scale: scale)
         let font = text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont : nil
-        SelectableTextView(text: text, lineLimit: lineLimit)
+        let anchor = segment + "/" + (monospaced ? "code" : "text")
+        let marked = highlighted(text, anchor: anchor)
+        SelectableTextView(text: marked, lineLimit: lineLimit, comment: message != nil && comments != nil ? { range, rect in
+            guard let message, range.length > 0, NSMaxRange(range) <= text.length else { return }
+            selection = PassageComment(message: message, segment: anchor, range: range,
+                                       quote: text.attributedSubstring(from: range).string, comment: "")
+            selectionRect = rect
+            commenting = true
+        } : nil)
+            .popover(isPresented: $commenting, attachmentAnchor: .rect(.rect(selectionRect))) {
+                if let selection {
+                    PassageCommentField(quote: selection.preview) { value in
+                        var item = selection
+                        item.comment = value
+                        comments?.items.append(item)
+                        commenting = false
+                    } cancel: { commenting = false }
+                    .presentationCompactAdaptation(.popover)
+                }
+            }
             // On the line of the text beside it, as a `Text` would be.
             .alignmentGuide(.firstTextBaseline) { _ in font?.ascender ?? 0 }
+    }
+
+    private func highlighted(_ text: NSAttributedString, anchor: String) -> NSAttributedString {
+        let marked = NSMutableAttributedString(attributedString: text)
+        let pending = (comments?.items ?? []) + (commenting ? selection.map { [$0] } ?? [] : [])
+        for item in pending where item.message == message && item.segment == anchor {
+            if NSMaxRange(item.range) <= marked.length,
+               marked.attributedSubstring(from: item.range).string == item.quote {
+                marked.addAttribute(.backgroundColor, value: PlatformColor(Theme.action.opacity(0.22)), range: item.range)
+            }
+        }
+        return marked
     }
 }
 
@@ -287,6 +324,7 @@ private extension Font.TextStyle {
 private struct SelectableTextView: UIViewRepresentable {
     let text: NSAttributedString
     let lineLimit: Int?
+    var comment: ((NSRange, CGRect) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -309,6 +347,7 @@ private struct SelectableTextView: UIViewRepresentable {
         view.textContainer.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
         context.coordinator.openURL = context.environment.openURL
         context.coordinator.message = context.environment.messageText
+        context.coordinator.comment = comment
         // Setting the same text again would drop a selection, as a streaming message redraws.
         if context.coordinator.text != text {
             context.coordinator.text = text
@@ -323,6 +362,7 @@ private struct SelectableTextView: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var text: NSAttributedString?
         var message: String?
+        var comment: ((NSRange, CGRect) -> Void)?
         var openURL: OpenURLAction?
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
@@ -335,6 +375,15 @@ private struct SelectableTextView: UIViewRepresentable {
             var children = suggestedActions
             let edit = children.firstIndex { ($0 as? UIMenu)?.identifier == .standardEdit }
             children.insert(copy, at: edit.map { $0 + 1 } ?? children.endIndex)
+            if let comment, range.length > 0,
+               let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+               let end = textView.position(from: start, offset: range.length),
+               let span = textView.textRange(from: start, to: end) {
+                let rect = textView.firstRect(for: span)
+                children.insert(UIAction(title: "Comment", image: UIImage(systemName: "text.bubble")) { _ in
+                    comment(range, rect)
+                }, at: 0)
+            }
             return UIMenu(children: children)
         }
 
@@ -407,6 +456,7 @@ private extension UITextView {
 private struct SelectableTextView: NSViewRepresentable {
     let text: NSAttributedString
     let lineLimit: Int?
+    var comment: ((NSRange, CGRect) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -430,10 +480,12 @@ private struct SelectableTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
+        (view as? CodeCopyTextView)?.comment = comment
         view.textContainer?.maximumNumberOfLines = lineLimit ?? 0
         view.textContainer?.lineBreakMode = lineLimit == nil ? .byWordWrapping : .byTruncatingTail
         context.coordinator.openURL = context.environment.openURL
         context.coordinator.message = context.environment.messageText
+        context.coordinator.comment = comment
         // Setting the same text again would drop a selection, as a streaming message redraws.
         if context.coordinator.text != text {
             context.coordinator.text = text
@@ -448,6 +500,7 @@ private struct SelectableTextView: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var text: NSAttributedString?
         var message: String?
+        var comment: ((NSRange, CGRect) -> Void)?
         var openURL: OpenURLAction?
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -461,7 +514,16 @@ private struct SelectableTextView: NSViewRepresentable {
             return true
         }
 
+        func textViewDidChangeSelection(_ notification: Notification) {
+            (notification.object as? CodeCopyTextView)?.updateCommentButton()
+        }
+
         func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+            if let view = view as? CodeCopyTextView, comment != nil, view.selectedRange().length > 0 {
+                let item = NSMenuItem(title: "Comment", action: #selector(CodeCopyTextView.commentSelection), keyEquivalent: "")
+                item.target = view
+                menu.insertItem(item, at: 0)
+            }
             guard let message else { return menu }
             let copy = NSMenuItem(title: "Copy Message", action: #selector(copyMessage), keyEquivalent: "")
             copy.target = self
@@ -483,6 +545,43 @@ private struct SelectableTextView: NSViewRepresentable {
 /// the press, so one pressed on the right half of a letter left that letter out. Its picture
 /// chips copy as their markers.
 private final class CodeCopyTextView: NSTextView {
+    var comment: ((NSRange, CGRect) -> Void)?
+    private var commentButton: NSButton?
+
+    private var selectionRect: CGRect? {
+        guard selectedRange().length > 0, let window else { return nil }
+        let screen = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
+        return convert(window.convertFromScreen(screen), from: nil)
+    }
+
+    func updateCommentButton() {
+        commentButton?.removeFromSuperview()
+        commentButton = nil
+        guard comment != nil, let rect = selectionRect else { return }
+        let button = NSButton(title: "Comment", target: self, action: #selector(commentSelection))
+        button.bezelStyle = .rounded
+        button.setAccessibilityLabel("Comment on selected passage")
+        button.sizeToFit()
+        button.frame.origin = CGPoint(x: min(max(0, rect.maxX + 4), max(0, bounds.width - button.frame.width)),
+                                      y: min(max(0, rect.maxY), max(0, bounds.height - button.frame.height)))
+        addSubview(button)
+        commentButton = button
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { commentButton?.removeFromSuperview() }
+        return resigned
+    }
+
+    @objc func commentSelection() {
+        guard let rect = selectionRect else { return }
+        let range = selectedRange()
+        comment?(range, rect)
+        setSelectedRange(NSRange(location: range.location, length: 0))
+        commentButton?.removeFromSuperview()
+    }
+
     private var hovered: NSRange?
     /// The character a plain press landed on, while its drag selects.
     private var pressed: Int?
