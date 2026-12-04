@@ -100,9 +100,13 @@ impl Adapter for Echo {
                             if text == "Hang." {
                                 continue;
                             }
-                            if text == "Fail." {
+                            if text == "Fail." || text == "Sign in again." {
                                 let error = TurnError {
-                                    class: ErrorClass::Fatal,
+                                    class: if text == "Sign in again." {
+                                        ErrorClass::Auth
+                                    } else {
+                                        ErrorClass::Fatal
+                                    },
                                     message: "it broke".into(),
                                 };
                                 let failed = AdapterEvent::TurnFailed { turn_id, error };
@@ -756,6 +760,35 @@ async fn a_child_runs_on_another_provider_with_an_account_here() {
     // Its report reaches the primary like any child's.
     let event = tools.ok("wait_for", json!({ "timeout_secs": 10 })).await;
     assert_eq!(event["kind"], "report", "{event}");
+}
+
+#[tokio::test]
+async fn spawn_explains_when_the_other_providers_account_needs_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Daemon::open_with(dir.path(), true).await;
+    let primary = daemon.primary(PermissionMode::AutoEdit).await;
+    let mut tools = daemon.connect(&primary);
+    let input = json!({ "task": "Review", "prompt": "Sign in again.", "provider": "echo-2" });
+    let child = id(&tools.ok("spawn", input.clone()).await["child"]);
+    daemon
+        .until(&child, |event| {
+            matches!(
+                event,
+                EventBody::SessionStatusChanged {
+                    status: SessionStatus::NeedsLogin,
+                    ..
+                }
+            )
+        })
+        .await;
+    let result = tools.call("spawn", input).await;
+    assert!(result.is_error);
+    let error: Value = serde_json::from_str(&result.content[0].text).unwrap();
+    assert_eq!(error["code"], "not_allowed");
+    assert!(
+        error["message"].as_str().unwrap().contains("need sign-in"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
