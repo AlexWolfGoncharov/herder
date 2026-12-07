@@ -6,7 +6,6 @@
 //!  PROMPT  enter send  alt+enter newline  esc navigate  ctrl+x leader        ● box  ● m2
 //! ```
 
-use herder_client_core::ConnectionState;
 use herder_protocol::ApprovalDecision;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -23,6 +22,7 @@ use crate::machines::PanelEdit;
 use crate::mouse::{self, Click, Hits};
 use crate::nav::Mode;
 use crate::secrets::Pick;
+use crate::ui::Tone;
 use crate::ui::badge;
 use crate::ui::hints::{Hint, ModeBar};
 use crate::ui::state::{self, State};
@@ -31,27 +31,23 @@ use crate::ui::{GAP, Ui};
 /// The bar in `area`'s first row.
 pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let ui = app.ui();
-    let theme = ui.theme;
     let mut lead = Vec::new();
     if let Some(mode) = app.mode() {
-        let color = match mode {
-            Mode::Prompt => theme.primary,
-            Mode::Navigate => theme.secondary,
-            Mode::Approval => theme.attention,
-            Mode::Leader => theme.accent,
-        };
-        lead.push(badge::solid(ui, mode.label(), color));
+        // Typing goes in the accent, as focus does; the other modes are neutral, and a
+        // question for the user shows as its dot beside the count.
+        lead.push(match mode {
+            Mode::Prompt => badge::solid(ui, mode.label(), ui.theme.primary),
+            Mode::Approval | Mode::Navigate | Mode::Leader => badge::neutral(ui, mode.label()),
+        });
     }
     let waiting = app.waiting().len();
     if let Some(notice) = &app.notice {
         lead.push(Span::raw(" ".repeat(GAP)));
-        lead.push(Span::styled(notice.clone(), Style::new().fg(theme.warning)));
+        lead.push(Span::styled(notice.clone(), ui.tone(Tone::Warning)));
     } else if waiting > 0 && app.focus != Focus::Inbox {
         lead.push(Span::raw(" ".repeat(GAP)));
-        lead.push(Span::styled(
-            format!("{} {waiting} waiting", ui.glyphs.state(State::NeedsYou)),
-            state::style(ui, State::NeedsYou),
-        ));
+        lead.push(state::dot(ui, State::NeedsYou));
+        lead.push(Span::styled(format!(" {waiting} waiting"), ui.secondary()));
     }
     let hints = hints(app);
     let shown: Vec<Hint> = hints.iter().map(|(hint, _)| hint.clone()).collect();
@@ -71,11 +67,7 @@ pub(super) fn connections(app: &App, ui: Ui) -> Vec<(Span<'static>, String)> {
     app.machines
         .iter()
         .map(|machine| {
-            let (mark, color) = match &machine.connection {
-                ConnectionState::Connected => (ui.glyphs.connected, ui.theme.success),
-                ConnectionState::Connecting => (ui.glyphs.connecting, ui.theme.warning),
-                ConnectionState::Disconnected { .. } => (ui.glyphs.disconnected, ui.theme.error),
-            };
+            let (mark, color) = super::add_machine::connection_mark(ui, machine);
             (
                 Span::styled(mark, Style::new().fg(color)),
                 machine.name.clone(),

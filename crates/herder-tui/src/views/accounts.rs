@@ -19,7 +19,7 @@
 //! Removing an account asks first, in a dialog over the view.
 
 use herder_client_core::{Machine, provider_hints};
-use herder_protocol::{Account, HostId, SessionStatus, Timestamp, UsageWindow};
+use herder_protocol::{Account, AccountId, HostId, SessionStatus, Timestamp, UsageWindow};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -30,23 +30,17 @@ use crate::account_screen::{self, AccountScreen, Pick, Removing};
 use crate::app::App;
 use crate::mouse::{Click, Hits, List as Rows, Wheel};
 use crate::removal::Removal;
+use crate::ui::Tone;
 use crate::ui::dialog::{Dialog, Size};
 use crate::ui::hints::Hint;
 use crate::ui::list::{ListView, Row};
-use crate::ui::{GAP, Ui, usage};
+use crate::ui::{GAP, Ui, badge, usage};
 
 /// The widest a usage bar gets.
 const BAR: u16 = 24;
 
 /// The narrowest a usage bar gets beside its reset time; narrower, the reset goes under it.
 const MIN_BAR: u16 = 8;
-
-/// How failover works, and where pinning is set.
-const FAILOVER: &str = "A session whose account hits a limit rotates to the account of the same \
-                        provider with the most room left, on the same model, unless sessions \
-                        are pinned. A fallback account is used only once every other one of \
-                        its provider is at its limit or logged out. Pinning is set in the \
-                        machine's daemon config ([failover] pin).";
 
 pub(super) fn draw(
     frame: &mut Frame,
@@ -58,17 +52,17 @@ pub(super) fn draw(
     let ui = app.ui();
     let compact = app.width < super::NARROW;
     super::clear(frame, area, ui);
+    let picks = account_screen::rows(&app.machines);
     let area = super::heading(
         frame,
         area,
         ui,
         "accounts",
+        &count(app, &picks),
         "",
-        "rotates on a limit only",
         compact,
     );
 
-    let picks = account_screen::rows(&app.machines);
     let selected = screen.selected(&picks);
     // Past the pointer and the body's indent, and the right inset.
     let width = area.width.saturating_sub(5);
@@ -91,6 +85,17 @@ pub(super) fn draw(
             .max()
             .unwrap_or(0),
         compact,
+        now,
+        count: picks
+            .iter()
+            .filter_map(|pick| match pick {
+                Pick::Account(host_id, account_id) => {
+                    Some(crate::ui::width(&sessions_label(app, host_id, account_id)))
+                }
+                Pick::Machine(_) => None,
+            })
+            .max()
+            .unwrap_or(0),
     };
     let mut rows = Vec::new();
     // The pick of each row; gaps have none.
@@ -106,6 +111,31 @@ pub(super) fn draw(
             && let Some(previous) = app.machines.iter().find(|m| m.host_id == host_id)
         {
             push_hints(ui, previous, &app.machines, &mut rows, &mut of_row);
+        }
+        let hub_login = match pick {
+            Pick::Account(_, account_id) => machine
+                .accounts
+                .iter()
+                .any(|a| a.account_id == *account_id && a.hub_login.is_some()),
+            Pick::Machine(_) => false,
+        };
+        if hub_login && rows.is_empty() {
+            // The hub's logins, once: they reach every machine on the hub.
+            // Its words line up with the machines' names, past their connection dot.
+            // As the apps' scope tag says it; where the glyph set has no middle dot, a comma.
+            let separator = if ui.glyphs.separator.contains('·') {
+                " · "
+            } else {
+                ", "
+            };
+            let title = vec![
+                Span::raw("  "),
+                Span::styled("Hub", ui.strong()),
+                Span::styled(separator, ui.muted()),
+                Span::styled("all machines", ui.secondary()),
+            ];
+            rows.push(Row::item(Line::from(title)));
+            of_row.push(None);
         }
         let row = match pick {
             Pick::Machine(_) => {
@@ -124,7 +154,8 @@ pub(super) fn draw(
                 else {
                     continue;
                 };
-                account_row(app, ui, machine, account, width, now, columns)
+                let selected = selected == Some(at);
+                account_row(app, ui, machine, account, width, columns, selected)
             }
         };
         if selected == Some(at) {
@@ -139,18 +170,9 @@ pub(super) fn draw(
         push_hints(ui, previous, &app.machines, &mut rows, &mut of_row);
     }
 
-    // The note on failover follows the list, or sits at the bottom once the list fills the
-    // pane.
-    let note: Vec<Line> =
-        textwrap::wrap(FAILOVER, usize::from(area.width.saturating_sub(2)).max(8))
-            .into_iter()
-            .map(|part| Line::styled(part.into_owned(), ui.muted()))
-            .collect();
-    let note_height = u16::try_from(note.len()).unwrap_or(u16::MAX);
     let total = u16::try_from(rows.iter().map(Row::height).sum::<usize>()).unwrap_or(u16::MAX);
-    let room = area.height.saturating_sub(note_height + 1);
     let list = Rect {
-        height: total.min(room),
+        height: total.min(area.height),
         ..area
     };
     let mut offset = 0;
@@ -166,16 +188,6 @@ pub(super) fn draw(
             }
         }
     }
-    if area.height > list.height + 1 {
-        let note_area = Rect {
-            x: area.x + crate::ui::INSET,
-            y: list.bottom() + 1,
-            width: area.width.saturating_sub(2 * crate::ui::INSET),
-            height: area.bottom() - list.bottom() - 1,
-        };
-        frame.render_widget(Paragraph::new(note), note_area);
-    }
-
     if let Some(adding) = &screen.adding {
         super::machines::account_dialog(frame, area, app, adding);
     }
@@ -225,7 +237,7 @@ fn remove_dialog(frame: &mut Frame, area: Rect, app: &App, removing: &Removing, 
             format!("remove from {machine}"),
         ),
     };
-    let mut lines = wrapped(&question, Style::new().fg(ui.theme.warning));
+    let mut lines = wrapped(&question, ui.tone(Tone::Warning));
     lines.push(Line::default());
     lines.extend(wrapped(&scope, ui.text()));
     lines.extend(wrapped(&consequence, ui.muted()));
@@ -267,18 +279,74 @@ fn machine_row(ui: Ui, machine: &Machine) -> Row<'static> {
         right.push(Span::styled("sessions pinned", ui.muted()));
     }
     let mut row = Row::item(left).right(Line::from(ui.joined(right)));
+    // A machine on a hub has the hub's logins, listed above, even with none of its own.
     if machine.accounts.is_empty() {
         row = row.body(vec![Line::styled("no accounts: n adds one", ui.muted())]);
+    } else if machine
+        .accounts
+        .iter()
+        .all(|account| account.hub_login.is_some())
+    {
+        row = row.body(vec![Line::styled("no accounts of its own", ui.muted())]);
     }
     row
 }
 
-/// The widths the usage windows share, and whether they are drawn on a phone.
+/// How many sessions use an account, as `3 sessions`; empty for none. A hub login's are
+/// counted on every machine, as it reaches them all.
+fn sessions_label(app: &App, host_id: &HostId, account_id: &AccountId) -> String {
+    let hub_login = account_screen::find(&app.machines, host_id, account_id)
+        .is_some_and(|account| account.hub_login.is_some());
+    let n = app
+        .sessions
+        .iter()
+        .filter(|(key, session)| {
+            (hub_login || key.host_id == *host_id)
+                && session.account_id.as_ref() == Some(account_id)
+                && session.status != SessionStatus::Archived
+        })
+        .count();
+    match n {
+        0 => String::new(),
+        1 => "1 session".to_owned(),
+        n => format!("{n} sessions"),
+    }
+}
+
+/// The heading's status: how many accounts there are, and how many need signing in again.
+fn count(app: &App, picks: &[Pick]) -> String {
+    // The rows count each hub login once, however many machines list it.
+    let accounts: Vec<&Account> = picks
+        .iter()
+        .filter_map(|pick| match pick {
+            Pick::Account(host_id, account_id) => {
+                account_screen::find(&app.machines, host_id, account_id)
+            }
+            Pick::Machine(_) => None,
+        })
+        .collect();
+    let total = accounts.len();
+    let signed_out = accounts
+        .iter()
+        .filter(|account| account.needs_login.is_some())
+        .count();
+    let mut text = format!("{total} account{}", if total == 1 { "" } else { "s" });
+    if signed_out > 0 {
+        text.push_str(&format!(" · {signed_out} to sign in again"));
+    }
+    text
+}
+
+/// The columns the rows share, whether they are drawn on a phone, and when.
 #[derive(Clone, Copy)]
 struct Columns {
     label: usize,
     resets: usize,
     compact: bool,
+    /// The widest session count.
+    count: usize,
+    /// When the screen is drawn, for the reset times.
+    now: Timestamp,
 }
 
 fn account_row(
@@ -287,18 +355,9 @@ fn account_row(
     machine: &Machine,
     account: &Account,
     width: u16,
-    now: Timestamp,
     columns: Columns,
+    selected: bool,
 ) -> Row<'static> {
-    let sessions = app
-        .sessions
-        .iter()
-        .filter(|(key, session)| {
-            key.host_id == machine.host_id
-                && session.account_id.as_ref() == Some(&account.account_id)
-                && session.status != SessionStatus::Archived
-        })
-        .count();
     let mut facts = vec![Span::styled(
         account.provider.as_str().to_owned(),
         ui.muted(),
@@ -306,36 +365,36 @@ fn account_row(
     if account.label != account.account_id.as_str() && !columns.compact {
         facts.push(Span::styled(account.account_id.to_string(), ui.muted()));
     }
-    if account.hub_login.is_some() {
-        facts.push(Span::styled("Hub · all machines", ui.accent()));
-    }
-    if account.fallback {
-        facts.push(Span::styled("fallback", ui.muted()));
-    }
     let mut left = vec![
         Span::raw("  "),
         Span::styled(account.label.clone(), ui.text()),
         Span::raw(" ".repeat(GAP)),
     ];
     left.extend(ui.joined(facts));
-    let right = match sessions {
-        0 => String::new(),
-        1 => "1 session".to_owned(),
-        n => format!("{n} sessions"),
-    };
+    // A quiet badge, as the apps': used last. On the selected row it takes the screen's
+    // background, so it stays a badge on the highlight.
+    if account.fallback {
+        let badge = badge::subtle(ui, "fallback", ui.theme.text_secondary);
+        left.push(Span::raw(" ".repeat(GAP)));
+        left.push(if selected {
+            badge.patch_style(ratatui::style::Style::new().bg(ui.theme.background))
+        } else {
+            badge
+        });
+    }
+    // At the right, the session count, right-aligned in its own column.
+    let mut right = Vec::new();
+    if columns.count > 0 {
+        let count = sessions_label(app, &machine.host_id, &account.account_id);
+        right.push(Span::raw(
+            " ".repeat(columns.count - crate::ui::width(&count)),
+        ));
+        right.push(Span::styled(count, ui.muted()));
+    }
     let mut body = Vec::new();
     let hub_login = account.hub_login.is_some();
-    if hub_login {
-        // The hub's login: it reports the login's usage, and the hub holds its name and
-        // fallback mark.
-        body.push(Line::styled(
-            "  named and marked fallback on the hub",
-            ui.muted(),
-        ));
-        if account.usage.is_empty() {
-            body.push(Line::styled("  no usage reported yet", ui.muted()));
-        }
-    } else if let Some(endpoint) = &account.endpoint {
+    // A login that has reported no usage yet shows none: no line says so.
+    if !hub_login && let Some(endpoint) = &account.endpoint {
         // An endpoint account has no login, so no usage windows: the server behind it
         // holds the provider's limits.
         body.push(Line::from(vec![
@@ -345,16 +404,14 @@ fn account_row(
         if account.key_secret.is_some() {
             body.push(Line::styled("  key from the hub", ui.muted()));
         }
-    } else if account.usage.is_empty() {
-        body.push(Line::styled("  no usage reported yet", ui.muted()));
     }
     if hub_login || account.endpoint.is_none() {
         for window in &account.usage {
-            body.extend(window_lines(ui, window, columns, width, now));
+            body.extend(window_lines(ui, window, columns, width, columns.now));
         }
     }
     Row::item(Line::from(left))
-        .right(Span::styled(right, ui.muted()))
+        .right(Line::from(right))
         .body(body)
 }
 

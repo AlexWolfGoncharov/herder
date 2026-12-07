@@ -41,6 +41,7 @@ use crate::mouse::{self, Click, Hits, List as Rows, Wheel};
 use crate::projects::Grouping;
 use crate::prs::PrAction;
 use crate::session::SessionKey;
+use crate::ui::Tone;
 use crate::ui::list::{ListView, Row as Item};
 use crate::ui::state::{self, State};
 use crate::ui::{INSET, Ui, line_width};
@@ -119,11 +120,8 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits
 fn header(frame: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let ui = app.ui();
     let waiting = app.waiting().len();
-    let inbox_style = if waiting > 0 {
-        state::style(ui, State::NeedsYou)
-    } else {
-        ui.muted()
-    };
+    // Words stay neutral: a waiting inbox reads in bold, and the rows' marks carry the colour.
+    let inbox_style = if waiting > 0 { ui.strong() } else { ui.muted() };
     let brand = Span::styled("herder", ui.strong());
     let inbox = Span::styled(format!("inbox {waiting}"), inbox_style);
     let collapse = Span::styled(ui.glyphs.collapse, ui.accent());
@@ -448,10 +446,7 @@ fn row_text(
     let ui = app.ui();
     let needing = |row: &Row| match app.row_needing(row) {
         0 => Vec::new(),
-        n => vec![Span::styled(
-            n.to_string(),
-            state::style(ui, State::NeedsYou),
-        )],
+        n => vec![Span::styled(n.to_string(), ui.secondary())],
     };
     match row {
         Row::Project(_) | Row::Chats => {
@@ -474,13 +469,10 @@ fn row_text(
             let right = match machine.map(|m| &m.connection) {
                 Some(ConnectionState::Connected) | None => needing(row),
                 Some(ConnectionState::Connecting) => {
-                    vec![Span::styled(
-                        "connecting",
-                        Style::new().fg(ui.theme.warning),
-                    )]
+                    vec![Span::styled("connecting", ui.tone(Tone::Warning))]
                 }
                 Some(ConnectionState::Disconnected { .. }) => {
-                    vec![Span::styled("offline", Style::new().fg(ui.theme.error))]
+                    vec![Span::styled("offline", ui.failure())]
                 }
             };
             (Span::styled(name, ui.text()), Line::from(right))
@@ -497,7 +489,7 @@ fn row_text(
             let right = if host.online {
                 needing(row)
             } else {
-                let mut spans = vec![Span::styled("offline", Style::new().fg(ui.theme.error))];
+                let mut spans = vec![Span::styled("offline", ui.failure())];
                 if roomy {
                     spans.push(Span::styled(
                         format!("{}{} ago", ui.glyphs.separator, ago(host)),
@@ -581,13 +573,10 @@ fn session_text(
     if needing > 0 {
         push_spaced(
             &mut right,
-            vec![Span::styled(
-                needing.to_string(),
-                state::style(ui, State::NeedsYou),
-            )],
+            vec![Span::styled(needing.to_string(), ui.secondary())],
         );
     }
-    if let Some((mark, _)) = super::composer::waiting_glyph(session) {
+    if let Some(mark) = super::composer::waiting_glyph(session) {
         push_spaced(
             &mut right,
             vec![Span::styled(mark, state::style(ui, State::NeedsYou))],
