@@ -36,6 +36,18 @@ private func endpointAccount(_ id: AccountId, on url: String, provider: Provider
 }
 
 struct AccountPageTests {
+    /// The period's usage says each count on its own row, with what it counts: never a bare
+    /// "0 in".
+    @MainActor @Test func usageSaysEachCountOnItsOwnRow() {
+        var usage = UsageReport.Login()
+        usage.limitHits = 2
+        usage.failoversOut = 1
+        let rows = AccountPage.usageRows(usage)
+        #expect(rows.map(\.label) == ["Cost", "Limit hits", "Moved off it", "Moved onto it"])
+        #expect(rows.map(\.value).dropFirst() == ["2", "1", "0"])
+        #expect(rows.allSatisfy { !$0.hint.isEmpty })
+    }
+
     @Test func endpointAccountsAreOneLoginPerEndpointAcrossMachines() throws {
         let fleet = [
             machine("a", name: "work-mbp", sessions: [],
@@ -190,7 +202,7 @@ struct AccountPageTests {
     @Test func itAsksFirstAndSaysOnlyThatMachineAndTheSignInStays() throws {
         let row = try #require(try rows(machines()).first)
         let asked = row.removal("work", label: "Work", provider: "Claude") { nil }
-        #expect(asked.title == "Remove Claude login work from work-mbp?")
+        #expect(asked.title == "Remove this Claude login?")
         #expect(asked.detail == "")
         #expect(asked.scope == .machine("work-mbp"))
         #expect(asked.recovery == "The sign-in stays on work-mbp’s disk, so adding it again is instant.")

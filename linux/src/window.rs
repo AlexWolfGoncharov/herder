@@ -46,15 +46,13 @@ pub struct MainWindow {
     /// `tasks`, the list and the session; or `hub`.
     main: gtk::Stack,
     split: adw::NavigationSplitView,
+    /// Sessions, Hub, Skills, Integrations and Bots.
     sections: gtk::ListBox,
     /// Each bot with conversations, under Bots.
     bots: gtk::ListBox,
-    workspace: gtk::ListBox,
+    /// Chats, first among the places sessions live, over the projects.
+    chats: gtk::ListBox,
     projects: gtk::ListBox,
-    board_badge: gtk::Label,
-    chats_badge: gtk::Label,
-    bots_badge: gtk::Label,
-    machines_badge: gtk::Label,
     footer: gtk::Button,
     footer_dots: gtk::Box,
     footer_label: gtk::Label,
@@ -138,24 +136,19 @@ enum Latest {
 impl MainWindow {
     /// The window, in `app` unless it is a test's.
     pub fn new(app: Option<&adw::Application>) -> Self {
-        // The sidebar.
+        // The sidebar: the search, the sections, then Chats and the projects; no counts.
         let sections = nav_list();
-        let (board, board_badge) = nav_row("view-list-bullet-symbolic", "Board");
-        let (chats, chats_badge) = nav_row("chat-message-new-symbolic", "Chats");
-        let (bots_row, bots_badge) = nav_row("mail-send-receive-symbolic", "Bots");
-        sections.append(&board);
-        sections.append(&chats);
-        sections.append(&bots_row);
-        let bots = nav_list();
-        let workspace = nav_list();
-        let (machines_row, machines_badge) = nav_row("network-workgroup-symbolic", "Hub");
-        workspace.append(&machines_row);
-        let (integrations_row, _) = nav_row("application-x-addon-symbolic", "Integrations");
+        sections.append(&nav_row("view-list-bullet-symbolic", "Sessions"));
+        sections.append(&nav_row("network-workgroup-symbolic", "Hub"));
+        sections.append(&nav_row("accessories-text-editor-symbolic", "Skills"));
+        let integrations_row = nav_row("application-x-addon-symbolic", "Integrations");
         // Only owners see it, once a machine says so.
         integrations_row.set_visible(false);
-        workspace.append(&integrations_row);
-        let (skills_row, _) = nav_row("accessories-text-editor-symbolic", "Skills");
-        workspace.append(&skills_row);
+        sections.append(&integrations_row);
+        sections.append(&nav_row("mail-send-receive-symbolic", "Bots"));
+        let bots = nav_list();
+        let chats = nav_list();
+        chats.append(&nav_row("chat-message-new-symbolic", "Chats"));
         let projects = nav_list();
         let footer_dots = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let footer_label = gtk::Label::builder()
@@ -174,19 +167,10 @@ impl MainWindow {
             .build();
         footer.add_css_class("flat");
         footer.add_css_class("machines-footer");
-        let new_session = gtk::Button::builder()
-            .icon_name("document-new-symbolic")
-            .tooltip_text("New Session")
-            .action_name("win.new-session")
-            .build();
-        new_session.add_css_class("flat");
-        let reconnect = gtk::Button::builder()
-            .icon_name("view-refresh-symbolic")
-            .tooltip_text("Reconnect")
-            .action_name("app.reconnect")
-            .build();
-        reconnect.add_css_class("flat");
+        // The sidebar's header holds the main menu alone: New Session is the list's own button
+        // and Ctrl+N, Reconnect this menu's item and Ctrl+R.
         let menu = gtk::gio::Menu::new();
+        menu.append(Some("Reconnect"), Some("app.reconnect"));
         menu.append(Some("Settings"), Some("win.settings"));
         menu.append(Some("Keyboard Shortcuts"), Some("win.cheat-sheet"));
         let main_menu = gtk::MenuButton::builder()
@@ -203,15 +187,18 @@ impl MainWindow {
         brand.add_css_class("brand");
         sidebar_header.pack_start(&brand);
         sidebar_header.pack_end(&main_menu);
-        sidebar_header.pack_end(&new_session);
-        sidebar_header.pack_end(&reconnect);
         let sidebar_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         sidebar_content.append(&sections);
         sidebar_content.append(&bots);
-        sidebar_content.append(&heading("Workspace"));
-        sidebar_content.append(&workspace);
         sidebar_content.append(&heading("Projects"));
+        sidebar_content.append(&chats);
         sidebar_content.append(&projects);
+        // The search, as GNOME's own sidebars have it: what it finds shows in Sessions unless a
+        // list of sessions is open.
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("Search")
+            .build();
+        search.add_css_class("sidebar-search");
         let sidebar_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
@@ -220,6 +207,7 @@ impl MainWindow {
         let sidebar_view = adw::ToolbarView::new();
         sidebar_view.add_css_class("sidebar-pane");
         sidebar_view.add_top_bar(&sidebar_header);
+        sidebar_view.add_top_bar(&search);
         sidebar_view.set_content(Some(&sidebar_scroll));
         sidebar_view.add_bottom_bar(&footer);
 
@@ -290,10 +278,6 @@ impl MainWindow {
             .build();
         sort_button.add_css_class("flat");
         list_header.pack_end(&sort_button);
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search sessions, branches, projects")
-            .build();
-        search.add_css_class("list-search");
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("task-list");
         let empty = adw::StatusPage::builder()
@@ -317,14 +301,13 @@ impl MainWindow {
         list_stack.add_named(&empty, Some("empty"));
         list_stack.add_named(&error, Some("error"));
         let list_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        list_content.append(&search);
         list_content.append(&list_stack);
         let list_view = adw::ToolbarView::new();
         list_view.add_css_class("list-pane");
         list_view.add_top_bar(&list_header);
         list_view.set_content(Some(&list_content));
         let list_page = adw::NavigationPage::builder()
-            .title("Board")
+            .title("Sessions")
             .tag("list")
             .child(&list_view)
             .build();
@@ -333,9 +316,17 @@ impl MainWindow {
         let session_view = SessionView::new();
         let draft = DraftPage::new();
         let empty_header = adw::HeaderBar::builder().show_title(false).build();
+        let start = gtk::Button::builder()
+            .label("New Session")
+            .action_name("win.new-session")
+            .halign(gtk::Align::Center)
+            .build();
+        start.add_css_class("pill");
         let empty_status = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
-            .title("Select a session")
+            .title("No session open")
+            .description("Pick one from the list.")
+            .child(&start)
             .build();
         empty_status.add_css_class("compact");
         let empty_view = adw::ToolbarView::new();
@@ -385,7 +376,7 @@ impl MainWindow {
         let splashed = gtk::Overlay::builder().child(&outer).vexpand(true).build();
         splashed.add_overlay(splash.widget());
         let demo_banner = adw::Banner::builder()
-            .title("Demo")
+            .title("Demo · sample machines and sessions, to look around")
             .button_label("Leave demo")
             .revealed(false)
             .build();
@@ -431,12 +422,8 @@ impl MainWindow {
             split,
             sections,
             bots,
-            workspace,
+            chats,
             projects,
-            board_badge,
-            chats_badge,
-            bots_badge,
-            machines_badge,
             footer: footer.clone(),
             footer_dots,
             footer_label,
@@ -474,7 +461,9 @@ impl MainWindow {
         this.sections.connect_row_activated(move |_, row| {
             picked.pick(match row.index() {
                 0 => Section::Board,
-                1 => Section::Chats,
+                1 => Section::Hub,
+                2 => Section::Skills,
+                3 => Section::Integrations,
                 _ => Section::Bots(None),
             });
         });
@@ -500,13 +489,8 @@ impl MainWindow {
         this.add_bot
             .connect_clicked(move |button| adder.integrations.add_bot(button, BotKind::Slack));
         let picked = this.clone();
-        this.workspace.connect_row_activated(move |_, row| {
-            picked.pick(match row.index() {
-                0 => Section::Hub,
-                1 => Section::Integrations,
-                _ => Section::Skills,
-            });
-        });
+        this.chats
+            .connect_row_activated(move |_, _| picked.pick(Section::Chats));
         let picked = this.clone();
         this.projects.connect_row_activated(move |_, row| {
             let project = usize::try_from(row.index())
@@ -519,8 +503,17 @@ impl MainWindow {
         let picked = this.clone();
         footer.connect_clicked(move |_| picked.open_stalled());
         let searched = this.clone();
-        this.search
-            .connect_search_changed(move |_| searched.show_lists());
+        this.search.connect_search_changed(move |search| {
+            let elsewhere = matches!(
+                searched.state.borrow().section,
+                Section::Hub | Section::Integrations | Section::Skills
+            );
+            if elsewhere && !search.text().is_empty() {
+                searched.pick(Section::Board);
+            } else {
+                searched.show_lists();
+            }
+        });
         let opener = this.clone();
         this.session_view
             .set_opener(Rc::new(move |key| opener.open(&key)));
@@ -582,9 +575,9 @@ impl MainWindow {
         add_first.connect_clicked(move |_| adder.hub.add_machine(&adder.window, ""));
         this.empty.set_child(Some(&add_first));
         let adder = this.clone();
-        welcome_existing.connect_activated(move |_| adder.hub.add_machine(&adder.window, ""));
+        welcome_existing.connect_clicked(move |_| adder.hub.add_machine(&adder.window, ""));
         let window = this.window.clone();
-        welcome_new.connect_activated(move |_| new_to_herder(&window));
+        welcome_new.connect_clicked(move |_| new_to_herder(&window));
         let toaster = this.clone();
         this.integrations
             .set_toast(Rc::new(move |message| toaster.toast(message)));
@@ -802,14 +795,14 @@ impl MainWindow {
             Some(row) => list.select_row(Some(&row)),
             None => list.unselect_all(),
         };
-        let (section, workspace, project) = match &state.section {
+        let (section, chats, project) = match &state.section {
             Section::Board => (Some(0), None, None),
-            Section::Chats => (Some(1), None, None),
-            Section::Bots(None) => (Some(2), None, None),
+            Section::Hub => (Some(1), None, None),
+            Section::Skills => (Some(2), None, None),
+            Section::Integrations => (Some(3), None, None),
+            Section::Bots(None) => (Some(4), None, None),
             Section::Bots(Some(_)) => (None, None, None),
-            Section::Hub => (None, Some(0), None),
-            Section::Integrations => (None, Some(1), None),
-            Section::Skills => (None, Some(2), None),
+            Section::Chats => (None, Some(0), None),
             Section::Project(id) => (
                 None,
                 None,
@@ -825,7 +818,7 @@ impl MainWindow {
         };
         select(&self.sections, section);
         select(&self.bots, bot);
-        select(&self.workspace, workspace);
+        select(&self.chats, chats);
         select(&self.projects, project);
     }
 
@@ -1098,7 +1091,7 @@ impl MainWindow {
         self.show_sort(sort);
         let sort = sort.map_or_else(Sort::default, |(sort, _)| sort);
         let title = match &section {
-            Section::Board => "Board".to_owned(),
+            Section::Board => "Sessions".to_owned(),
             Section::Chats => "Chats".to_owned(),
             Section::Bots(None) => "Bots".to_owned(),
             Section::Bots(Some((host_id, bot_id))) => self.bot_name(host_id, bot_id),
@@ -1135,7 +1128,7 @@ impl MainWindow {
         self.bot_settings.set_visible(bots && owner);
         self.bot_settings
             .set_tooltip_text(Some(if matches!(section, Section::Bots(Some(_))) {
-                "Bot Settings"
+                "Bot settings"
             } else {
                 "Integrations"
             }));
@@ -1166,19 +1159,31 @@ impl MainWindow {
                     child.set_visible(true);
                 }
             } else if bots {
-                self.empty.set_title(if self.search.text().is_empty() {
-                    "No bot conversations yet."
+                self.empty.set_title(&if self.search.text().is_empty() {
+                    "No bot conversations yet".to_owned()
                 } else {
-                    "No sessions match."
+                    format!("No sessions match “{}”", self.search.text())
                 });
                 self.empty.set_description(None);
                 if let Some(child) = self.empty.child() {
                     child.set_visible(false);
                 }
-            } else {
-                self.empty.set_title("Nothing here yet");
+            } else if !self.search.text().is_empty() {
                 self.empty
-                    .set_description(Some("New sessions show here as they start."));
+                    .set_title(&format!("No tasks match “{}”", self.search.text()));
+                self.empty.set_description(None);
+                if let Some(child) = self.empty.child() {
+                    child.set_visible(false);
+                }
+            } else {
+                self.empty.set_title(if section == Section::Board {
+                    "Nothing open"
+                } else {
+                    "No sessions yet"
+                });
+                self.empty.set_description(Some(
+                    "Sessions you start, and those waiting on you, show here.",
+                ));
                 if let Some(child) = self.empty.child() {
                     child.set_visible(false);
                 }
@@ -1203,13 +1208,15 @@ impl MainWindow {
                 .append(&self.task_card(tasks, now, open.as_ref(), &unfolded, false));
         }
         if !view.archived.is_empty() {
-            let toggle = gtk::Button::builder()
-                .child(&heading(&format!(
-                    "{} Archived · {}",
-                    if archived_open { "▾" } else { "▸" },
-                    view.archived.len()
-                )))
-                .build();
+            // "Archived · 3 ›", as every list folds its archived tasks.
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            content.append(&heading(&format!("Archived · {}", view.archived.len())));
+            content.append(&gtk::Image::from_icon_name(if archived_open {
+                "pan-down-symbolic"
+            } else {
+                "pan-end-symbolic"
+            }));
+            let toggle = gtk::Button::builder().child(&content).build();
             toggle.add_css_class("flat");
             toggle.add_css_class("section-toggle");
             let window = self.clone();
@@ -1284,9 +1291,6 @@ impl MainWindow {
             machines: &state.machines,
             sessions: &state.sessions,
         };
-        set_badge(&self.board_badge, lists.counts(&Section::Board));
-        set_badge(&self.chats_badge, lists.counts(&Section::Chats));
-        set_badge(&self.bots_badge, lists.counts(&Section::Bots(None)));
         let bots: Vec<(HostId, BotId, String)> = lists
             .bots()
             .into_iter()
@@ -1296,14 +1300,6 @@ impl MainWindow {
             })
             .collect();
         let bots_changed = bots != state.bots;
-        let offline = state
-            .machines
-            .iter()
-            .filter(|m| matches!(m.connection, ConnectionState::Disconnected { .. }))
-            .count();
-        self.machines_badge.set_visible(offline > 0);
-        self.machines_badge.set_label(&offline.to_string());
-        self.machines_badge.set_css_classes(&["badge", "error"]);
         let projects = lists.projects();
         let ids: Vec<ProjectId> = projects.iter().map(|p| p.project_id.clone()).collect();
         let changed = ids != state.projects;
@@ -1319,22 +1315,10 @@ impl MainWindow {
         if changed {
             self.projects.remove_all();
             for project in &projects {
-                let (row, _) = project_row(&project.name);
-                self.projects.append(&row);
+                self.projects.append(&project_row(&project.name));
             }
             self.state.borrow_mut().projects = ids;
             self.mark_sidebar();
-        }
-        for (at, project) in projects.iter().enumerate() {
-            let Some(row) = i32::try_from(at)
-                .ok()
-                .and_then(|at| self.projects.row_at_index(at))
-            else {
-                continue;
-            };
-            if let Some(badge) = row_badge(&row) {
-                set_badge(&badge, (project.waiting, project.running));
-            }
         }
         self.show_stalled_work();
     }
@@ -1383,16 +1367,22 @@ impl MainWindow {
     // screen: request-card
     fn request_card(&self, request: &Request, now: Timestamp) -> gtk::Box {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        card.add_css_class("card");
         card.add_css_class("request-card");
-        let (icon, what) = match &request.kind {
-            RequestKind::Approval { .. } => ("✋", "Approval needed"),
-            RequestKind::Question { .. } => ("?", "Question"),
+        let (what, shown) = lists::request_ask(&request.kind);
+        let icon = match &request.kind {
+            RequestKind::Approval { .. } => "security-high-symbolic",
+            RequestKind::Question { .. } => "dialog-question-symbolic",
         };
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let mark = gtk::Image::from_icon_name(icon);
+        mark.add_css_class("request-mark");
+        top.append(&mark);
         let kind = gtk::Label::builder()
-            .label(format!("{icon}  {what}"))
+            .label(&what)
             .xalign(0.0)
             .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
         kind.add_css_class("request-kind");
         let age = gtk::Label::new(Some(&lists::age(request.since, now)));
@@ -1428,24 +1418,29 @@ impl MainWindow {
         card.append(&opener);
 
         match &request.kind {
-            RequestKind::Approval {
-                id,
-                summary,
-                secret,
-            } => {
+            RequestKind::Approval { id, secret, .. } => {
+                // Wrapped only at its spaces; a right click copies it as given, without the
+                // word joiners that hold its paths together on screen.
+                let command = shown.unwrap_or_default();
                 let code = gtk::Label::builder()
-                    .label(summary)
+                    .label(lists::unbroken(&command))
                     .xalign(0.0)
                     .wrap(true)
                     .wrap_mode(gtk::pango::WrapMode::WordChar)
-                    .selectable(true)
                     .build();
                 code.add_css_class("request-code");
+                let copy = gtk::GestureClick::builder().button(3).build();
+                copy.connect_pressed(move |gesture, _, _, _| {
+                    if let Some(widget) = gesture.widget() {
+                        widget.clipboard().set_text(&command);
+                    }
+                });
+                code.add_controller(copy);
                 card.append(&code);
                 let buttons = gtk::Box::builder()
                     .orientation(gtk::Orientation::Horizontal)
                     .spacing(8)
-                    .homogeneous(true)
+                    .halign(gtk::Align::End)
                     .build();
                 // A secret is stored from the session's card, which takes the value.
                 let decisions: &[_] = if *secret {
@@ -1457,7 +1452,12 @@ impl MainWindow {
                     ]
                 };
                 for &(label, decision, class) in decisions {
-                    let button = gtk::Button::with_label(label);
+                    let kind = if decision == ApprovalDecision::Allow {
+                        crate::design::Kind::Primary
+                    } else {
+                        crate::design::Kind::Secondary
+                    };
+                    let button = crate::design::button(label, kind);
                     button.add_css_class(class);
                     let window = self.clone();
                     let key = request.key.clone();
@@ -1476,7 +1476,7 @@ impl MainWindow {
                     buttons.append(&button);
                 }
                 if *secret {
-                    let open = gtk::Button::with_label("Open");
+                    let open = crate::design::button("Open", crate::design::Kind::Primary);
                     open.add_css_class("allow");
                     let window = self.clone();
                     let key = request.key.clone();
@@ -1501,8 +1501,9 @@ impl MainWindow {
                 question.add_css_class("request-text");
                 card.append(&question);
                 if choices.is_empty() || *multi_select {
-                    let answer = gtk::Button::with_label("Answer…");
+                    let answer = crate::design::button("Answer…", crate::design::Kind::Primary);
                     answer.add_css_class("allow");
+                    answer.set_halign(gtk::Align::End);
                     let window = self.clone();
                     let key = request.key.clone();
                     answer.connect_clicked(move |_| window.open(&key));
@@ -1662,34 +1663,27 @@ fn day(at: Timestamp) -> String {
 /// for someone who already uses it, signing in with a code an app of theirs approves, and
 /// for someone new. Its two rows, to wire.
 // screen: welcome
-fn welcome_page() -> (gtk::Widget, adw::ActionRow, adw::ActionRow) {
-    let new = adw::ActionRow::builder()
-        .title("I’m new to herder")
-        .subtitle("Set up your first machine.")
-        .activatable(true)
+fn welcome_page() -> (gtk::Widget, gtk::Button, gtk::Button) {
+    // One primary action, as the Mac's and iPhone's Welcome.
+    use crate::design::{Kind, button};
+    let new = button("Get started", Kind::Primary);
+    let existing = button("I already use herder", Kind::Secondary);
+    // GNOME's onboarding buttons: wide pills.
+    new.add_css_class("pill");
+    existing.add_css_class("pill");
+    let choices = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .width_request(280)
         .build();
-    new.add_prefix(&gtk::Image::from_icon_name("list-add-symbolic"));
-    new.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    let existing = adw::ActionRow::builder()
-        .title("I already use herder")
-        .subtitle("Add this computer from your iPhone, Mac or another computer.")
-        .activatable(true)
-        .build();
-    existing.add_prefix(&gtk::Image::from_icon_name("avatar-default-symbolic"));
-    existing.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    let choices = adw::PreferencesGroup::new();
-    choices.add(&new);
-    choices.add(&existing);
+    choices.append(&new);
+    choices.append(&existing);
     let page = adw::StatusPage::builder()
         .icon_name("sh.herder.Herder")
         .title("Welcome to herder")
-        .description("Run your coding agents on your own machines, and drive them from here.")
-        .child(
-            &adw::Clamp::builder()
-                .maximum_size(520)
-                .child(&choices)
-                .build(),
-        )
+        .description("Run your coding agents on your own machines, and drive them from anywhere.")
+        .child(&choices)
         .vexpand(true)
         .build();
     let view = adw::ToolbarView::new();
@@ -1768,8 +1762,8 @@ fn nav_list() -> gtk::ListBox {
     list
 }
 
-/// A sidebar row: an icon, its name and its live counts.
-fn nav_row(icon: &str, name: &str) -> (gtk::ListBoxRow, gtk::Label) {
+/// A sidebar row: an icon and its name.
+fn nav_row(icon: &str, name: &str) -> gtk::ListBoxRow {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     content.append(&gtk::Image::from_icon_name(icon));
     content.append(
@@ -1779,13 +1773,7 @@ fn nav_row(icon: &str, name: &str) -> (gtk::ListBoxRow, gtk::Label) {
             .hexpand(true)
             .build(),
     );
-    let badge = gtk::Label::builder()
-        .visible(false)
-        .valign(gtk::Align::Center)
-        .build();
-    content.append(&badge);
-    let row = gtk::ListBoxRow::builder().child(&content).build();
-    (row, badge)
+    gtk::ListBoxRow::builder().child(&content).build()
 }
 
 /// A bot's sidebar row under Bots: its name, indented.
@@ -1800,8 +1788,8 @@ fn bot_row(name: &str) -> gtk::ListBoxRow {
     gtk::ListBoxRow::builder().child(&label).build()
 }
 
-/// A project's sidebar row: its tile, its name and its live counts.
-fn project_row(name: &str) -> (gtk::ListBoxRow, gtk::Label) {
+/// A project's sidebar row: its tile and its name.
+fn project_row(name: &str) -> gtk::ListBoxRow {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     content.append(&tile(name));
     content.append(
@@ -1812,33 +1800,7 @@ fn project_row(name: &str) -> (gtk::ListBoxRow, gtk::Label) {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build(),
     );
-    let badge = gtk::Label::builder()
-        .visible(false)
-        .valign(gtk::Align::Center)
-        .build();
-    content.append(&badge);
-    let row = gtk::ListBoxRow::builder().child(&content).build();
-    (row, badge)
-}
-
-/// A row's count badge: its content's last label.
-fn row_badge(row: &gtk::ListBoxRow) -> Option<gtk::Label> {
-    row.child()?.last_child()?.downcast::<gtk::Label>().ok()
-}
-
-/// Shows what waits on the user in amber, else what runs in blue, else nothing.
-fn set_badge(badge: &gtk::Label, (waiting, running): (usize, usize)) {
-    let (count, class) = match (waiting, running) {
-        (0, 0) => {
-            badge.set_visible(false);
-            return;
-        }
-        (0, running) => (running, "running"),
-        (waiting, _) => (waiting, "waiting"),
-    };
-    badge.set_label(&count.to_string());
-    badge.set_css_classes(&["badge", class]);
-    badge.set_visible(true);
+    gtk::ListBoxRow::builder().child(&content).build()
 }
 
 /// A project's tile: its initial on a colour of its own.
@@ -1857,12 +1819,9 @@ pub fn tile(name: &str) -> gtk::Label {
     label
 }
 
-/// A section heading, in capitals.
+/// A section heading, in sentence case.
 fn heading(text: &str) -> gtk::Label {
-    let label = gtk::Label::builder()
-        .label(text.to_uppercase())
-        .xalign(0.0)
-        .build();
+    let label = gtk::Label::builder().label(text).xalign(0.0).build();
     label.add_css_class("section-heading");
     label
 }
@@ -2043,7 +2002,7 @@ impl MainWindow {
     /// Every label's text in the sidebar, in order.
     pub fn sidebar_texts(&self) -> Vec<String> {
         let mut texts = Vec::new();
-        for list in [&self.sections, &self.bots, &self.workspace, &self.projects] {
+        for list in [&self.sections, &self.bots, &self.chats, &self.projects] {
             collect_labels(list.upcast_ref(), &mut texts);
         }
         collect_labels(self.footer_label.upcast_ref(), &mut texts);
@@ -2320,16 +2279,17 @@ impl MainWindow {
         self.outer.visible_child_name().as_deref() == Some("welcome")
     }
 
-    /// Activates Welcome's row titled `title`.
+    /// Clicks Welcome's button labelled `title`.
     pub fn welcome_choose(&self, title: &str) {
-        let mut rows: Vec<adw::ActionRow> = Vec::new();
+        let mut buttons: Vec<gtk::Button> = Vec::new();
         if let Some(welcome) = self.outer.child_by_name("welcome") {
-            find_all(&welcome, &mut rows);
+            find_all(&welcome, &mut buttons);
         }
-        rows.into_iter()
-            .find(|row| row.title() == title)
-            .expect("the row")
-            .emit_activate();
+        buttons
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some(title))
+            .expect("the button")
+            .emit_clicked();
     }
 
     /// Answers the dialog the window shows with `response`, as its button does.
@@ -2372,15 +2332,24 @@ pub fn collect_labels_for_test(widget: &gtk::Widget, out: &mut Vec<String>) {
 
 #[cfg(test)]
 fn collect_labels(widget: &gtk::Widget, out: &mut Vec<String>) {
+    // As a person reads it: without the joiners and break points that keep a name whole
+    // (`design::unbroken`), and only the text a `NameLabel` shows, not its other way.
     if let Some(label) = widget.downcast_ref::<gtk::Label>()
         && label.is_visible()
         && !label.label().is_empty()
     {
-        out.push(label.label().to_string());
+        out.push(
+            label
+                .label()
+                .chars()
+                .filter(|c| !matches!(c, '\u{2060}' | '\u{200B}'))
+                .collect(),
+        );
     }
+    let name = widget.is::<crate::name_label::NameLabel>();
     let mut child = widget.first_child();
     while let Some(widget) = child {
-        if widget.is_visible() {
+        if widget.is_visible() && (!name || widget.is_child_visible()) {
             collect_labels(&widget, out);
         }
         child = widget.next_sibling();
@@ -2540,25 +2509,23 @@ mod tests {
     }
 
     #[gtk::test]
-    fn the_sidebar_counts_what_waits_and_lists_projects_and_machines() {
+    fn the_sidebar_lists_the_sections_then_chats_and_the_projects() {
         let (window, _) = open();
         show_fleet(&window);
         let texts = window.sidebar_texts();
-        // Board: one approval waits; api: one waits, so amber wins over its running child.
+        // The sections, then Chats and the projects, with no counts.
         assert_eq!(
             texts,
             [
-                "Board",
-                "1",
-                "Chats",
-                "Bots",
+                "Sessions",
                 "Hub",
+                "Skills",
                 // An owner of a machine sees Integrations.
                 "Integrations",
-                "Skills",
+                "Bots",
+                "Chats",
                 "A",
                 "api",
-                "1",
                 "W",
                 "web",
             ]
@@ -2566,7 +2533,7 @@ mod tests {
         assert_eq!(
             window.list_title(),
             (
-                "Board".to_owned(),
+                "Sessions".to_owned(),
                 "1 waiting for you · 1 working".to_owned()
             )
         );
@@ -2578,11 +2545,11 @@ mod tests {
         show_fleet(&window);
         let texts = window.list_texts();
         let at = |text: &str| texts.iter().position(|t| t == text);
-        assert!(at("REQUESTS  1") < at("Title of s1"), "{texts:?}");
+        assert!(at("Requests  1") < at("Title of s1"), "{texts:?}");
         assert!(texts.contains(&"Run cargo test".to_owned()));
         assert!(texts.contains(&"herder/api".to_owned()));
         assert!(texts.contains(&"1 agent".to_owned()));
-        assert!(texts.contains(&"▸ ARCHIVED · 1".to_owned()));
+        assert!(texts.contains(&"Archived · 1".to_owned()));
         // Folded: neither the child nor the archived task shows.
         assert!(!texts.contains(&"write the tests".to_owned()));
         assert!(!texts.contains(&"Title of s4".to_owned()));
@@ -2638,7 +2605,7 @@ mod tests {
         window.flush();
         let texts = window.list_texts();
         assert!(
-            !texts.iter().any(|t| t.starts_with("REQUESTS")),
+            !texts.iter().any(|t| t.starts_with("Requests")),
             "{texts:?}"
         );
         assert_eq!(window.list_title().1, "1 working");
@@ -2654,8 +2621,8 @@ mod tests {
         let texts = window.window_texts();
         for wanted in [
             "Welcome to herder",
-            "Run your coding agents on your own machines, and drive them from here.",
-            "I’m new to herder",
+            "Run your coding agents on your own machines, and drive them from anywhere.",
+            "Get started",
             "I already use herder",
         ] {
             assert!(texts.iter().any(|t| t == wanted), "{wanted} in {texts:?}");
@@ -2665,7 +2632,7 @@ mod tests {
         settle(Duration::from_millis(50));
         assert!(window.window_texts().iter().any(|t| t == "Add a Machine"));
         // Someone new installs herder on a machine first.
-        window.welcome_choose("I’m new to herder");
+        window.welcome_choose("Get started");
         settle(Duration::from_millis(50));
         let texts = window.window_texts();
         assert!(
@@ -2759,7 +2726,7 @@ mod tests {
         );
         // A section a project, titled with its name.
         assert!(
-            window.list_texts().iter().any(|t| t == "API"),
+            window.list_texts().iter().any(|t| t == "api"),
             "{:?}",
             window.list_texts()
         );

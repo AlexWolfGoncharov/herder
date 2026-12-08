@@ -6,53 +6,65 @@ import SwiftUI
 struct SheetScaffold<Content: View, Footer: View>: View {
     let title: String
     var subtitle = ""
-    /// The sheet's height on the Mac.
+    /// The sheet's height on the Mac, at most: it shrinks to a smaller window, scrolling.
     var height: CGFloat = 620
     /// The sheet's one line of hint, beside its button.
     var hint = ""
+    /// Something it started is under way: it cannot be closed until that ends.
+    var busy = false
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.touchLayout) private var touch
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.title3.weight(.bold)).foregroundStyle(Theme.text)
+            HStack(alignment: .top, spacing: Space.p12) {
+                VStack(alignment: .leading, spacing: Space.p4) {
+                    Text(title).font(Theme.heading).foregroundStyle(Theme.text)
                     if !subtitle.isEmpty {
-                        Text(subtitle).font(.subheadline).foregroundStyle(Theme.secondary)
+                        Text(subtitle).font(Theme.body).foregroundStyle(Theme.secondary)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 IconButton(symbol: "xmark", help: "Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
             }
-            .padding(20)
+            .padding(.horizontal, Space.p20)
+            .padding(.top, Space.p20)
+            .padding(.bottom, Space.p16)
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) { content }
+                VStack(alignment: .leading, spacing: Space.p20) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 20)
+                    .padding(.horizontal, Space.p20)
+                    .padding(.bottom, Space.p20)
             }
             Rectangle().fill(Theme.stroke).frame(height: 1)
-            HStack(spacing: 10) {
+            HStack(spacing: Space.p12) {
                 if !hint.isEmpty {
-                    Text(LocalizedStringKey(hint)).font(.footnote).foregroundStyle(Theme.tertiary)
+                    Text(LocalizedStringKey(hint)).font(Theme.meta).foregroundStyle(Theme.tertiary)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 footer
             }
-            .padding(16)
+            .padding(.horizontal, Space.p20)
+            .padding(.vertical, Space.p16)
         }
         .layer(.sheet)
+        .interactiveDismissDisabled(busy)
         #if os(macOS)
-        .frame(width: 560, height: height)
+        // A test drawing the iPhone's sheet on the Mac sets `touchLayout`: full width, as there.
+        // Its height, or less where the window has less room: the header and the footer's
+        // button stay, and the content between them scrolls.
+        .frame(width: touch ? nil : 560)
+        .frame(minHeight: 240, idealHeight: height, maxHeight: height)
         #else
         // The sheet's own glass would show the screen behind it under the footer, by the home
         // indicator.
         .presentationBackground(Theme.sheet)
         #endif
-        .preferredColorScheme(.dark)
+        .forcedColorScheme()
     }
 }
 
@@ -63,68 +75,19 @@ struct NumberedStep<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Space.p12) {
             Text("\(number)")
-                .font(.caption.weight(.bold)).monospacedDigit()
+                .font(Theme.caption.monospacedDigit())
                 .foregroundStyle(Theme.secondary)
                 .frame(width: 22, height: 22)
                 .background(Theme.raised, in: .circle)
-            VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            VStack(alignment: .leading, spacing: Space.p12) {
+                Text(title).font(Theme.title).foregroundStyle(Theme.text)
                     .frame(minHeight: 22)
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-}
-
-/// A labelled form field: a small heading, the control, and an optional hint.
-struct Field<Control: View>: View {
-    let label: String
-    var hint = ""
-    @ViewBuilder var control: Control
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(title: label)
-            control
-            if !hint.isEmpty {
-                Text(LocalizedStringKey(hint)).font(.footnote).foregroundStyle(Theme.tertiary)
-            }
-        }
-    }
-}
-
-/// A text input on a raised surface.
-struct InputBox: View {
-    let placeholder: String
-    @Binding var text: String
-    var mono = false
-    var lines: ClosedRange<Int> = 1...1
-    /// Typed hidden, as a key or password is.
-    var secure = false
-
-    var body: some View {
-        Group {
-            if secure {
-                SecureField(placeholder, text: $text)
-            } else {
-                TextField(placeholder, text: $text, axis: lines.upperBound > 1 ? .vertical : .horizontal)
-            }
-        }
-            .textFieldStyle(.plain)
-            .font(mono ? Theme.mono : .body)
-            .foregroundStyle(Theme.text)
-            .lineLimit(lines)
-            .autocorrectionDisabled()
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            #endif
-            .padding(12)
-            .frame(minHeight: 44)
-            .background(.card, in: .rect(cornerRadius: Theme.corner))
-            .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(Theme.stroke))
     }
 }
 
@@ -134,42 +97,26 @@ struct ChoiceChips<Value: Hashable>: View {
     @Binding var selection: Value
 
     var body: some View {
-        FlowLayout(spacing: 8) {
+        FlowLayout(spacing: Space.p8) {
             ForEach(options, id: \.value) { option in
                 let selected = option.value == selection
                 Button { selection = option.value } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(option.label).font(.subheadline.weight(.semibold))
+                    VStack(alignment: .leading, spacing: Space.p2) {
+                        Text(option.label).font(Theme.label).foregroundStyle(Theme.text)
                         if !option.detail.isEmpty {
-                            Text(option.detail).font(.caption).opacity(0.7)
+                            Text(option.detail).font(Theme.meta).foregroundStyle(Theme.secondary)
                         }
                     }
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 44)
-                    .primaryFill(in: .rect(cornerRadius: Theme.corner), on: selected)
+                    .padding(.horizontal, Space.p12)
+                    .padding(.vertical, Space.p8)
+                    .frame(minHeight: ControlHeight.lg)
+                    .selectionFill(in: .rect(cornerRadius: Radius.sm), selected: selected)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-    }
-}
-
-/// A row of label and value, for read-only details.
-struct DetailRow: View {
-    let label: String
-    let value: String
-    var mono = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label).foregroundStyle(Theme.secondary).frame(width: 120, alignment: .leading)
-            TranscriptText(value.isEmpty ? "—" : value, style: mono ? .footnote : .subheadline, monospaced: mono)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .font(.subheadline)
     }
 }
 

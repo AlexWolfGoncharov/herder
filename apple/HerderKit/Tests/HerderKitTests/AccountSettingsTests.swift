@@ -109,7 +109,7 @@ struct AccountSettingsTests {
         #expect(AddAccountForm.kinds(hub: false).map(\.value) == [.login, .endpoint])
         let kinds = AddAccountForm.kinds(hub: true)
         #expect(kinds.map(\.value) == [.login, .endpoint, .hub])
-        #expect(kinds.last?.label == "Use the hub’s logins")
+        #expect(kinds.last?.label == "Hub logins")
         let machines = [machine("a", name: "work-mbp", sessions: []), machine("b", name: "studio", sessions: [])]
         let hubs: [HostId: String] = ["a": "https://cpa.lan:8317"]
         // Logging in, either machine takes it; on the hub's logins, only the one that has them.
@@ -147,6 +147,19 @@ struct AccountSettingsTests {
         // Cursor has no endpoint: it logs in.
         draft.provider = "cursor"
         #expect(!draft.usesHub && !draft.sendsEndpoint)
+    }
+
+    /// A machine that refused the endpoint is never counted on the button, even still ticked,
+    /// and says why as a sentence.
+    @MainActor @Test func aMachineThatRefusedTheEndpointIsNotCounted() {
+        let targets = [AccountTarget(hostId: "a", name: "work-mbp", problem: nil),
+                       AccountTarget(hostId: "b", name: "trash-can-01", problem: nil),
+                       AccountTarget(hostId: "c", name: "draugelis", problem: "Member — can’t add accounts", owner: false)]
+        let refused: [HostId: String] = ["b": "endpoint accounts are not supported by this daemon"]
+        #expect(AddAccountSheet.chosen(targets, ticked: ["a", "b", "c"], failures: [:]) == ["a", "b"])
+        #expect(AddAccountSheet.chosen(targets, ticked: ["a", "b", "c"], failures: refused) == ["a"])
+        #expect(AddAccountForm.sentence("endpoint accounts are not supported by this daemon")
+            == "Endpoint accounts are not supported by this daemon")
     }
 
     @Test func aMemberSeesNoKeyField() {

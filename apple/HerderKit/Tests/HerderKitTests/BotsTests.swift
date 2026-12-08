@@ -83,7 +83,7 @@ struct BotsTests {
         code: .badRequest, message: "invalid message: unknown variant `list_bots`, expected one of `hello`, `list_sessions`"))
 
     @Test func aCommandTheMachineDoesNotKnowAsksForANewerHerder() {
-        #expect(describe(Self.unknownCommand) == "This needs a newer herder on that machine.")
+        #expect(describe(Self.unknownCommand) == "The herder on that machine is too old for this. Update it, then try again.")
         let other = HerderError.Rejected(info: ErrorInfo(code: .badRequest, message: "invalid message: missing field `name`"))
         #expect(!other.needsNewerHerder)
         #expect(describe(other) == "invalid message: missing field `name`")
@@ -172,6 +172,21 @@ struct BotsTests {
         #expect(setup.hostId == "devbox")
         setup.hostId = "old"
         #expect(setup.problem == "Runs an older herder; bots need 0.12.0.")
+    }
+
+    @Test func removingABotSaysItsSettingsAreLostForGood() {
+        var bot = Self.bot("bot-01", allow: [
+            BotUser(externalUserId: "U04SAM0001", displayName: "Sam", dm: true, channels: true, approve: true, notify: false),
+        ])
+        bot.name = "trash-can"
+        bot.channelBindings = [ChannelBinding(channelId: "C04WEB0001", projectId: "web")]
+        let removal = BotPage.removal(of: bot, machine: "studio") { nil }
+        #expect(removal.title == "Remove this Slack bot?")
+        #expect(removal.needsTyping)
+        #expect(removal.irreversibleMessage == BotPage.removalLoss)
+        // Its id is internal: the dialog names it by name alone.
+        #expect(removal.detail == "")
+        #expect(removal.consequences[1] == "Its settings: its 1 person, 1 channel, and its defaults for new threads.")
     }
 
     @Test func thePrimaryButtonNamesTheBot() {
@@ -346,7 +361,7 @@ struct BotsTests {
     @Test func peopleWithNoOwnerAreWarned() {
         let approver = BotUser(externalUserId: "U1", displayName: "Kim", dm: true, channels: true, approve: true, notify: false)
         #expect(BotRole.hint([]) == nil)
-        #expect(BotRole.hint([approver])?.hasPrefix("No owner") == true)
+        #expect(BotRole.hint([approver])?.hasSuffix("Make someone an owner.") == true)
         #expect(BotRole.hint([approver, BotRole.owner.applied(to: approver)]) == nil)
     }
 

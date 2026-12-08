@@ -39,8 +39,7 @@ use crate::inspector::Inspector;
 use crate::lists::SessionKey;
 use crate::queue::QueueTray;
 use crate::session::{
-    PendingApproval, PendingQuestion, Session, duration, first_line, mode_description, mode_name,
-    reason_text,
+    PendingApproval, PendingQuestion, Session, duration, first_line, mode_description, reason_text,
 };
 use crate::transcript::{self, Context, hbox, line_label, vbox, wrapped};
 
@@ -53,6 +52,8 @@ pub type Reply = Pin<Box<dyn Future<Output = Result<CommandResult, String>>>>;
 const REQUEST_LINES: i32 = 15;
 /// Most pixels the editor grows to before it scrolls.
 const EDITOR_HEIGHT: i32 = 220;
+/// Fewest pixels the editor takes: one line, with its margins.
+const EDITOR_MIN_HEIGHT: i32 = 32;
 /// Pixels from the bottom within which the transcript follows new items.
 const FOLLOW: f64 = 48.0;
 
@@ -612,7 +613,7 @@ impl SessionView {
                 match state.status {
                     SessionStatus::Archived => Some("This session is archived and read-only."),
                     SessionStatus::Moved => {
-                        Some("This session moved to another host and is read-only here.")
+                        Some("This session moved to another machine and is read-only here.")
                     }
                     _ => None,
                 }
@@ -688,8 +689,7 @@ impl SessionView {
                 .as_ref()
                 .and_then(|(_, people)| people.as_ref())
                 .is_some_and(|people| !people.iter().any(|id| *id == user.as_str()));
-            self.acts_for
-                .set_title(&acts_for_title(&user, &machine.name));
+            self.acts_for.set_title(&acts_for_title(&machine.name));
             self.acts_for.set_revealed(gone);
             (
                 asking.then(|| state.people.clone()).flatten(),
@@ -715,7 +715,7 @@ impl SessionView {
                 }
                 state.people = Some((key, Some(ids)));
             }
-            view.acts_for.set_title(&acts_for_title(&user, &name));
+            view.acts_for.set_title(&acts_for_title(&name));
             view.acts_for.set_revealed(gone);
         });
     }
@@ -818,11 +818,7 @@ impl SessionView {
             return;
         }
         let state = self.state.borrow();
-        self.inspector.show(
-            &state.session,
-            &state.machine_name,
-            state_mark(state.status, &state.session).1,
-        );
+        self.inspector.show(&state.session, &state.machine_name);
     }
 
     /// Sends `prompt` again, as the composer sends one.
@@ -1383,7 +1379,7 @@ impl SessionView {
             .as_ref()
             .map(ToString::to_string)
             .unwrap_or_default();
-        let mode = mode_name(session.permission_mode);
+        let mode = crate::integrations::mode_label(session.permission_mode);
         self.page.set_title(&session.title());
         self.title.set_title(&session.title());
         let (glyph, word, class) = state_mark(state.status, session);
@@ -2216,6 +2212,15 @@ impl SessionView {
         self.composer.text.buffer().set_text(text);
     }
 
+    /// The height the composer's editor lays out at.
+    #[cfg(test)]
+    pub fn editor_height(&self) -> i32 {
+        self.composer
+            .text
+            .parent()
+            .map_or(0, |scroller| scroller.height())
+    }
+
     /// The composer's controls row, left to right: each visible button's icon name.
     #[cfg(test)]
     pub fn composer_controls(&self) -> Vec<String> {
@@ -2306,6 +2311,25 @@ impl SessionView {
             .into_iter()
             .find(|b| b.tooltip_text().is_some_and(|t| t.starts_with(tooltip)))
             .unwrap_or_else(|| panic!("a button {tooltip}"))
+    }
+
+    /// The items of each ⋯ menu in the transcript, in order.
+    #[cfg(test)]
+    pub fn transcript_menus(&self) -> Vec<Vec<String>> {
+        let mut buttons: Vec<gtk::MenuButton> = Vec::new();
+        crate::window::find_all_for_test(self.transcript.upcast_ref(), &mut buttons);
+        buttons
+            .iter()
+            .filter_map(gtk::MenuButton::menu_model)
+            .map(|menu| {
+                (0..menu.n_items())
+                    .filter_map(|at| {
+                        menu.item_attribute_value(at, "label", None)
+                            .and_then(|label| label.get::<String>())
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The transcript's last blocks, from the latest prompt on, in a column of their own.
@@ -2669,7 +2693,7 @@ impl Composer {
         model_box.add_css_class("picker");
         model_box.append(
             &gtk::Label::builder()
-                .label("Model · switches between turns")
+                .label("Model")
                 .xalign(0.0)
                 .css_classes(["picker-heading"])
                 .build(),
@@ -2698,7 +2722,7 @@ impl Composer {
             .build();
         for mode_value in MODES {
             modes.append(&picker_row(
-                mode_name(mode_value),
+                crate::integrations::mode_label(mode_value),
                 mode_description(mode_value),
                 false,
             ));
@@ -2742,6 +2766,9 @@ impl Composer {
     /// The composer's frame: the images attached and the editor above its controls.
     fn build_frame(&self) -> gtk::Box {
         let frame = vbox(4);
+        // The design system's composer: a card at the xl radius.
+        frame.add_css_class("card");
+        frame.add_css_class("ds-composer");
         frame.add_css_class("composer");
         frame.append(&self.images_row);
         let scroller = gtk::ScrolledWindow::builder()
@@ -2750,6 +2777,9 @@ impl Composer {
             // shows only once the prompt outgrows the editor.
             .vscrollbar_policy(gtk::PolicyType::External)
             .propagate_natural_height(true)
+            // At least a line: without it the editor can lay out with no height at all, its
+            // placeholder over the controls.
+            .min_content_height(EDITOR_MIN_HEIGHT)
             .max_content_height(EDITOR_HEIGHT)
             .child(&self.text)
             .build();
@@ -2862,10 +2892,11 @@ fn command_view(command: &str) -> gtk::Widget {
 }
 
 /// What the acts-for banner says of `user`, gone from the machine `machine`.
-fn acts_for_title(user: &herder_protocol::UserId, machine: &str) -> String {
+/// The banner's words: the person is gone from the machine, so it names no one, nor their id.
+fn acts_for_title(machine: &str) -> String {
     format!(
-        "Agents here act as {user}, who isn't on {machine} anymore. Send a prompt and they act \
-         as you."
+        "These agents act for someone who is no longer on {machine}. Send a prompt and they act \
+         for you."
     )
 }
 

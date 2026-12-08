@@ -131,8 +131,8 @@ impl Splash {
     pub fn new() -> Self {
         let rows = Rc::new(Cell::new(0));
         let area = gtk::DrawingArea::builder()
-            .content_width(260)
-            .content_height((260.0 * HEIGHT / WIDTH) as i32)
+            .content_width(240)
+            .content_height((240.0 * HEIGHT / WIDTH) as i32)
             .halign(gtk::Align::Center)
             .build();
         let drawn = Rc::clone(&rows);
@@ -159,11 +159,11 @@ impl Splash {
         let tagline = gtk::Label::builder()
             .label("Every coding agent. Every account. Every machine.")
             .opacity(0.0)
-            .css_classes(["mono", "dim-label"])
+            .css_classes(["caption", "dim-label"])
             .build();
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(22)
+            .spacing(24)
             .valign(gtk::Align::Center)
             .halign(gtk::Align::Center)
             .build();
@@ -234,13 +234,13 @@ impl Splash {
 
 /// The colour of the band row `y` is in, as the site's gradient stops fall.
 fn band(y: u16) -> (f64, f64, f64) {
-    let rgb: u32 = match y {
-        0..40 => 0xBB9AF7,
-        40..60 => 0x7AA2F7,
-        60..90 => 0x7DCFFF,
-        90..110 => 0x9ECE6A,
-        _ => 0xE0AF68,
-    };
+    let rgb = crate::theme::WORDMARK[match y {
+        0..40 => 0,
+        40..60 => 1,
+        60..90 => 2,
+        90..110 => 3,
+        _ => 4,
+    }];
     let channel = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
     (channel(16), channel(8), channel(0))
 }

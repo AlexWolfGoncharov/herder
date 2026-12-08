@@ -39,7 +39,23 @@ struct ProvidersListTests {
         #expect(claude.throughHub.map(\.title).sorted()
                 == ["Hub proxy", "sam.security@example.com", "sam@example.com", "spare@example.com"])
         #expect(claude.own.map(\.title).sorted() == ["sam.security@example.com", "sam@example.com"])
-        #expect(ProvidersPage.hubHeading(claude.throughHub) == "Hub logins · home-hub")
+        // One email as a hub login and as a machine login: each row says in words which it is.
+        let hubSam = try #require(claude.throughHub.first { $0.title == "sam@example.com" })
+        let machineSam = try #require(claude.own.first { $0.title == "sam@example.com" })
+        #expect(ProviderAccountRow.subtitle(hubSam) == "Hub login · all machines on home-hub")
+        #expect(ProviderAccountRow.subtitle(machineSam).hasPrefix("Machine login · Work · studio-mac"))
+        let proxy = try login("claude", "Hub proxy")
+        #expect(ProviderAccountRow.subtitle(proxy) == "Hub · all machines on home-hub")
+        // The same email's two rows differ at a glance: a hub's glyph and a machine's.
+        #expect(ProviderAccountRow.scope(hubSam) == .hub("home-hub"))
+        #expect(ProviderAccountRow.scope(proxy) == .hub("home-hub"))
+        #expect(ProviderAccountRow.scope(hubSam).symbol != ProviderAccountRow.scope(machineSam).symbol)
+        if case .machine = ProviderAccountRow.scope(machineSam) {} else { Issue.record("a machine login's scope is a machine") }
+        #expect(ProviderAccountRow.state(machineSam).text == "Signed out")
+        #expect(ProviderAccountRow.state(machineSam).tone == .warning)
+        let spare = try login("claude", "spare@example.com")
+        #expect(ProviderAccountRow.state(spare).text == "Fallback")
+        #expect(ProviderAccountRow.state(hubSam).text == "Ready")
         // The same email as a Codex login is a row of Codex's.
         let codex = try login("codex", "sam@example.com")
         #expect(codex.subtitle == "ChatGPT" && !codex.throughHub)
@@ -66,7 +82,7 @@ struct ProvidersListTests {
     @Test func aHubLoginShowsItsEmailFirstAndItsLabelBeside() throws {
         let claude = try #require(groups().first { $0.provider == "claude" })
         let security = try #require(claude.throughHub.first { $0.hubLogin == "claude-sam.security@example.com.json" })
-        #expect(security.title == "sam.security@example.com" && security.subtitle == "Sam Secutity")
+        #expect(security.title == "sam.security@example.com" && security.subtitle == "Sam Security")
         // A label that is its email shows once.
         let sam = try #require(claude.throughHub.first { $0.hubLogin == "claude-sam@example.com.json" })
         #expect(sam.title == "sam@example.com" && sam.subtitle == nil)
@@ -128,12 +144,11 @@ struct ProvidersListTests {
             return .providerLogins(logins: [])
         }
         let asked = try #require(LoginTarget(hub, machines: machines)?.removal(of: hub, through: changes))
-        #expect(asked.title == "Delete hub login sam.security@example.com from hub home-hub?")
-        #expect(asked.detail == "Sam Secutity")
+        #expect(asked.title == "Delete this hub login?")
+        #expect(asked.detail == "Sam Security")
         #expect(asked.scope == .hub("home-hub"))
         #expect(asked.scope.reach == "every machine on hub home-hub")
-        #expect(asked.irreversible
-                == "The sign-in is deleted. To use sam.security@example.com again, someone has to sign in to Claude again.")
+        #expect(asked.irreversible == "The sign-in is deleted. Someone has to sign in to Claude again to use it.")
         #expect(asked.consequences == ["Sessions on it move to the hub’s other Claude logins."])
         #expect(asked.recovery == nil)
         #expect(asked.confirmTitle == "Delete from hub home-hub")
@@ -153,7 +168,7 @@ struct ProvidersListTests {
         let machines = ProvidersFixture.tidyMachines(now: now)
         let own = try login(machines) { $0.title == "sam.security@example.com" && !$0.throughHub }
         let asked = try #require(LoginTarget(own, machines: machines)?.removal(of: own, through: quiet))
-        #expect(asked.title == "Remove Claude login sam.security@example.com from trash-can-01?")
+        #expect(asked.title == "Remove this Claude login?")
         #expect(asked.scope == .machine("trash-can-01"))
         #expect(asked.scope.reach == "only trash-can-01")
         #expect(asked.consequences == ["Other machines and the hub are not changed."])
@@ -171,11 +186,11 @@ struct ProvidersListTests {
         #expect(target.removal(of: sam, through: quiet) == nil)
         var asked: [String] = []
         let removals = ProviderAccountRow.removals(target) { row in
-            asked.append(row.flatMap { target.removal(of: sam, row: $0, through: quiet)?.title } ?? "")
+            asked.append(row.flatMap { target.removal(of: sam, row: $0, through: quiet)?.confirmTitle } ?? "")
         }
         #expect(removals.map(\.title) == ["Remove from studio-mac…", "Remove from trash-can-01…", "Remove from draugelis…"])
         removals[1].action()
-        #expect(asked == ["Remove Claude login sam@example.com from trash-can-01?"])
+        #expect(asked == ["Remove from trash-can-01"])
         let hub = try login(machines) { $0.hubLogin == "claude-sam@example.com.json" }
         let hubTarget = try #require(LoginTarget(hub, machines: machines))
         #expect(ProviderAccountRow.removals(hubTarget) { _ in }.map(\.title) == ["Delete Hub Login…"])

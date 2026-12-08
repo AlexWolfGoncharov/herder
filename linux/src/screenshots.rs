@@ -1024,6 +1024,40 @@ fn machine_page_screenshots() {
     window.open_machine(&devbox.host_id);
     settle(Duration::from_millis(1500));
     capture(&window.root(), &dir.join("machine.png"));
+    // Forgetting the machine, and removing one of its accounts: each says what goes, from
+    // where, and how to get it back.
+    let press = |label: &str| {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut buttons);
+        if let Some(button) = buttons
+            .iter()
+            .rev()
+            .find(|button| button.label().as_deref() == Some(label))
+        {
+            button.emit_clicked();
+        }
+        settle(Duration::from_millis(600));
+    };
+    let shoot_dialog = |shot: &str| {
+        let mut dialogs: Vec<adw::Dialog> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
+        if let Some(dialog) = dialogs.into_iter().rfind(|dialog| dialog.is_mapped()) {
+            capture(&dialog, &dir.join(shot));
+            dialog.close();
+            settle(Duration::from_millis(300));
+        }
+    };
+    // A stand-in for the profile, which the demo window has none of: Forget only asks here.
+    window.set_ops(std::rc::Rc::new(crate::view_tests::RemoteOps(
+        std::rc::Rc::default(),
+    )));
+    if let Some(remove) = window.machines_buttons("Remove Account…").first() {
+        remove.emit_clicked();
+        settle(Duration::from_millis(600));
+        shoot_dialog("machine-remove-account.png");
+    }
+    press("Forget…");
+    shoot_dialog("machine-forget.png");
     for row in window.hub_rows() {
         if let Ok(addresses) = row.downcast::<adw::ExpanderRow>() {
             addresses.set_expanded(true);
@@ -1037,6 +1071,28 @@ fn machine_page_screenshots() {
         capture(&window.root(), &dir.join(format!("machine-{part}.png")));
         part += 1;
     }
+    // Long names at a narrow width, offline: nothing may clip or wrap under its neighbour.
+    let mut stressed = machines.clone();
+    if let Some(devbox) = stressed.iter_mut().find(|m| m.name == "devbox") {
+        devbox.name = "build-server-in-the-basement-rack-02".to_owned();
+        devbox.connection = herder_client_core::ConnectionState::Disconnected {
+            error: "connection refused by build-server-in-the-basement-rack-02.tailnet.ts.net"
+                .to_owned(),
+        };
+        if let Some(account) = devbox.accounts.first_mut() {
+            account.label = "Personal subscription with a long label".to_owned();
+            account.email = Some("firstname.lastname.longer@example-company.com".to_owned());
+        }
+        if let Some(account) = devbox.accounts.get_mut(1) {
+            account.email = Some("team-shared-login@example-company.com".to_owned());
+            account.hub_login = Some("team".to_owned());
+        }
+    }
+    window.show_machines(&stressed);
+    window.set_size(760, 900);
+    window.hub_scroll_to(0.0);
+    settle(Duration::from_millis(800));
+    capture(&window.root(), &dir.join("machine-long.png"));
 }
 
 /// The composer at the foot of the api session, wide and narrow: empty, with a prompt typed,
@@ -1091,7 +1147,7 @@ fn shortcuts_screenshots() {
     let window = demo_window(&client);
     let shown = |name: &str| {
         window.act(name);
-        settle(Duration::from_millis(800));
+        settle(Duration::from_millis(3000));
         let mut dialogs: Vec<adw::Dialog> = Vec::new();
         crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
         dialogs.pop().expect("the dialog")
@@ -1207,11 +1263,69 @@ fn skills_screenshots() {
     dialog("skill-editor.png");
     import.emit_clicked();
     dialog("skill-import.png");
+    // Deleting a skill of the library; replacing one, then its confirmation.
+    let action = |tooltip: &str| {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        for row in window.skills().rows(crate::skills::Tab::Library) {
+            crate::window::find_all_for_test(row.upcast_ref(), &mut buttons);
+        }
+        buttons
+            .into_iter()
+            .find(|b| b.tooltip_text().as_deref() == Some(tooltip))
+            .expect(tooltip)
+            .emit_clicked();
+    };
+    action("Delete deploy");
+    dialog("skill-delete.png");
+    action("Replace deploy…");
+    settle(Duration::from_millis(800));
+    {
+        let mut dialogs: Vec<adw::Dialog> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
+        let editor = dialogs.pop().expect("the editor");
+        capture(&editor, &dir.join("skill-replace.png"));
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(editor.upcast_ref(), &mut buttons);
+        buttons
+            .into_iter()
+            .find(|b| b.label().as_deref() == Some("Replace…"))
+            .expect("Replace…")
+            .emit_clicked();
+        dialog("skill-replace-confirm.png");
+        editor.close();
+        // The closing editor leaves the tree only once its animation ends.
+        settle(Duration::from_millis(1500));
+    }
     window.pick_for_test(crate::lists::Section::Project(
         herder_protocol::ProjectId::new("github.com/acme/web"),
     ));
     window.open_project_settings_for_test();
     dialog("project-settings.png");
+
+    // Long names in a narrow window: nothing may wrap into another column or push a control off.
+    let mut long = skills_fleet();
+    long[1].name = "build-box-in-the-basement-rack-two".to_owned();
+    if let Some(status) = long[0].skills.as_mut() {
+        status.skills.push(
+            serde_json::from_value(json!({
+                "name": "summarize-weekly-engineering-metrics-for-leadership",
+                "description": "Collect the week's deploy, incident and review numbers into a \
+                                one-page summary for the leadership sync",
+                "enabled": true, "providers": ["claude", "codex"],
+            }))
+            .expect("a skill"),
+        );
+    }
+    window.show_machines(&long);
+    window.set_size(760, 900);
+    window.pick_for_test(crate::lists::Section::Skills);
+    for row in window.skills().rows(crate::skills::Tab::Library) {
+        if let Ok(row) = row.downcast::<adw::ExpanderRow>() {
+            row.set_expanded(true);
+        }
+    }
+    settle(Duration::from_millis(1500));
+    capture(&window.root(), &dir.join("skills-long.png"));
 }
 
 /// `studio`, whose bots trash-can and acme-ops started conversations: one waits for the user.
@@ -1280,6 +1394,17 @@ fn screenshot_bots() -> Vec<herder_protocol::Bot> {
             ),
         ),
         bot("acme-ops", serde_json::json!([]), None),
+        bot(
+            "customer-support-escalations-bot",
+            serde_json::json!([
+                { "external_user_id": "U04ALEXANDRIA0001",
+                  "display_name": "Alexandria Montgomery-Fitzgerald", "dm": true,
+                  "channels": true, "approve": true, "owner": true },
+                { "external_user_id": "U04BARTHOLOMEW002",
+                  "display_name": "Bartholomew Okonkwo-Vasquez", "dm": true, "notify": true },
+            ]),
+            None,
+        ),
     ]
 }
 
@@ -1364,12 +1489,98 @@ fn bots_screenshots() {
         settle(Duration::from_millis(400));
     };
     capture(&window.root(), &dir.join("bot-page.png"));
-    dialog("Instructions &amp; memory", "bot-knowledge.png");
+    dialog("Memory", "bot-knowledge.png");
     dialog("Kim", "bot-person.png");
+
+    // Removing Kim asks first, naming the bot she is removed from.
+    window
+        .integrations_rows()
+        .iter()
+        .find(|each| each.title() == "Kim")
+        .expect("Kim's row")
+        .emit_activate();
+    settle(Duration::from_millis(1000));
+    let mut dialogs: Vec<adw::Dialog> = Vec::new();
+    crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
+    let sheet = dialogs
+        .into_iter()
+        .rfind(|dialog| dialog.is_mapped())
+        .expect("Kim's sheet");
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(sheet.upcast_ref(), &mut buttons);
+    buttons
+        .iter()
+        .find(|button| button.label().as_deref() == Some("Remove…"))
+        .expect("Remove…")
+        .emit_clicked();
+    settle(Duration::from_millis(1000));
+    let mut dialogs: Vec<adw::Dialog> = Vec::new();
+    crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
+    let ask = dialogs
+        .into_iter()
+        .rfind(|dialog| dialog.is_mapped())
+        .expect("the confirmation");
+    capture(&ask, &dir.join("bot-remove-person.png"));
+    ask.close();
+    sheet.close();
+    settle(Duration::from_millis(400));
+
+    // Removing the bot can't be undone, so it says what is lost and asks for its name. Its
+    // dialog opens on an entry, which broadway can't present, so it draws in its own window.
+    let bot = screenshot_bots()
+        .into_iter()
+        .find(|bot| bot.bot_id.as_str() == "trash-can")
+        .expect("trash-can");
+    let dialog = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    dialog.add_css_class("ds-dialog");
+    dialog.append(
+        &crate::design::confirmation(&crate::integrations::bot_removal(&bot, "studio")).root,
+    );
+    let own = adw::Window::builder()
+        .default_width(460)
+        .content(&dialog)
+        .build();
+    own.present();
+    settle(Duration::from_millis(1500));
+    capture(&dialog, &dir.join("bot-remove.png"));
+    own.close();
+
+    // Long names on a phone-wide window: nothing may wrap under its neighbour or lose its end.
+    let long = herder_protocol::BotId::new("customer-support-escalations-bot");
+    window.set_size(420, 900);
+    settle(Duration::from_millis(1200));
+    // Picking the section, as a tap does, hides the collapsed sidebar.
+    window.pick_for_test(crate::lists::Section::Integrations);
+    window.open_bot(&studio, &long);
+    settle(Duration::from_millis(1200));
+    capture(&window.root(), &dir.join("bot-page-long.png"));
+    let bot = screenshot_bots()
+        .into_iter()
+        .find(|bot| bot.bot_id == long)
+        .expect("the long-named bot");
+    let dialog = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    dialog.add_css_class("ds-dialog");
+    dialog.append(
+        &crate::design::confirmation(&crate::integrations::bot_removal(
+            &bot,
+            "build-server-eu-west-2",
+        ))
+        .root,
+    );
+    let small = adw::Window::builder()
+        .default_width(360)
+        .content(&dialog)
+        .build();
+    small.present();
+    settle(Duration::from_millis(1500));
+    capture(&dialog, &dir.join("bot-remove-long.png"));
+    small.close();
 }
 
-/// The Remote access page over the Mac's screenshot fleet: its summary open on Your VPN, each
-/// other tab, Hub's card, and the proxy headers dialog.
+/// The Remote access page over the Mac's screenshot fleet, in dark and in light (`-light`):
+/// Hub's row, the page, each way in that has controls opened, a machine's routes, the proxy
+/// headers dialog, the confirmation that turns the hub's WireGuard off, and the page of a
+/// fleet with nothing set up.
 #[gtk::test]
 #[ignore = "writes the PR's screenshots; needs a display"]
 fn remote_access_screenshots() {
@@ -1380,102 +1591,194 @@ fn remote_access_screenshots() {
         settings.set_gtk_enable_animations(false);
     }
     let dir = out_dir("linux-remote-access");
-    let window = MainWindow::new(None);
-    window.present();
-    window.set_size(1440, 900);
-    window.set_sender(std::rc::Rc::new(|_, command| {
-        Box::pin(async move {
-            Ok(match command {
-                CommandBody::GetRemoteAccess => CommandResult::RemoteAccess {
-                    remote_access: Box::new(
-                        serde_json::from_value(json!({
-                            "settings": {
-                                "wireguard": { "port": 51820, "endpoint": "home.example.net:51820" },
-                                "cloudflare": {
-                                    "account_id": "0123456789abcdef", "api_token": "cloudflare/CLOUDFLARE_API_TOKEN",
-                                    "relay": true, "tunnel_hostname": "hub.example.com",
-                                },
-                            },
-                            "wireguard": { "endpoint": "home.example.net:51820", "enrolled": true },
-                            "tunnel": { "url": "wss://hub.example.com", "state": "up" },
-                            "relay": { "url": "", "state": "failed", "error": "the token lacks Workers Scripts edit" },
-                        }))
-                        .expect("remote access"),
-                    ),
-                },
-                other => crate::view_tests::remote_answers(&other)?,
-            })
-        })
-    }));
-    window.set_ops(std::rc::Rc::new(crate::view_tests::RemoteOps(
-        std::rc::Rc::default(),
-    )));
-    let mut fleet = crate::view_tests::remote_fleet();
-    if let Some(hub) = fleet.iter_mut().find(|m| m.name == "herder-hub-0") {
-        hub.front_doors = vec![herder_client_core::FrontDoor {
-            address: "wss://hub.example.com".to_owned(),
-            expires_at: Some("2026-12-31T00:00:00Z".parse().expect("a time")),
-            sign_in: false,
-        }];
-    }
-    window.show_machines(&fleet);
-    window.pick_for_test(crate::lists::Section::Hub);
-    settle(Duration::from_millis(1500));
-    window.flush();
-    settle(Duration::from_millis(500));
-    capture(&window.root(), &dir.join("hub.png"));
-
-    window
-        .hub_rows()
-        .into_iter()
-        .find(|row| row.title().starts_with("Remote access, "))
-        .expect("the card")
-        .emit_activate();
-    settle(Duration::from_millis(800));
-    let summary = window
-        .hub_rows()
-        .into_iter()
-        .find_map(|row| row.downcast::<adw::ExpanderRow>().ok())
-        .expect("the summary");
-    summary.set_expanded(true);
-    settle(Duration::from_millis(600));
-    capture(&window.root(), &dir.join("summary.png"));
-    if window.hub_scroll_to(700.0) {
-        settle(Duration::from_millis(600));
-        capture(&window.root(), &dir.join("summary-2.png"));
-        window.hub_scroll_to(0.0);
-    }
-    summary.set_expanded(false);
-    let mut stacks: Vec<gtk::Stack> = Vec::new();
-    crate::window::find_all_for_test(window.root().upcast_ref(), &mut stacks);
-    let tabs = stacks
-        .into_iter()
-        .find(|stack| stack.child_by_name("cloudflare").is_some())
-        .expect("the tabs");
-    for tab in ["hub-wireguard", "cloudflare", "others"] {
-        tabs.set_visible_child_name(tab);
-        settle(Duration::from_millis(600));
-        capture(&window.root(), &dir.join(format!("{tab}.png")));
-        if window.hub_scroll_to(700.0) {
+    for (scheme, suffix) in [
+        (adw::ColorScheme::ForceDark, ""),
+        (adw::ColorScheme::ForceLight, "-light"),
+    ] {
+        adw::StyleManager::default().set_color_scheme(scheme);
+        let shot = |window: &MainWindow, name: &str| {
             settle(Duration::from_millis(600));
-            capture(&window.root(), &dir.join(format!("{tab}-2.png")));
-            window.hub_scroll_to(0.0);
+            capture(&window.root(), &dir.join(format!("{name}{suffix}.png")));
+        };
+        // The demo fleet on a fresh window, at its Hub. Each open way gets one: broadway's
+        // server fails when an open row with rows inside closes.
+        // `long`: every machine with a long name, at a phone's width.
+        let open = |long: bool| {
+            let window = MainWindow::new(None);
+            window.present();
+            if long {
+                window.set_size(460, 1000);
+            } else {
+                window.set_size(1200, 900);
+            }
+            window.set_sender(std::rc::Rc::new(|_, command| {
+            Box::pin(async move {
+                Ok(match command {
+                    CommandBody::GetRemoteAccess => CommandResult::RemoteAccess {
+                        remote_access: Box::new(
+                            serde_json::from_value(json!({
+                                "settings": {
+                                    "wireguard": { "port": 51820, "endpoint": "home.example.net:51820" },
+                                    "cloudflare": {
+                                        "account_id": "0123456789abcdef", "api_token": "cloudflare/CLOUDFLARE_API_TOKEN",
+                                        "relay": true, "tunnel_hostname": "hub.example.com",
+                                    },
+                                },
+                                "wireguard": { "endpoint": "home.example.net:51820", "enrolled": true },
+                                "tunnel": { "url": "wss://hub.example.com", "state": "up" },
+                                "relay": { "url": "", "state": "failed", "error": "the token lacks Workers Scripts edit" },
+                            }))
+                            .expect("remote access"),
+                        ),
+                    },
+                    other => crate::view_tests::remote_answers(&other)?,
+                })
+            })
+        }));
+            window.set_ops(std::rc::Rc::new(crate::view_tests::RemoteOps(
+                std::rc::Rc::default(),
+            )));
+            let mut fleet = crate::view_tests::remote_fleet();
+            if let Some(hub) = fleet.iter_mut().find(|m| m.name == "herder-hub-0") {
+                hub.front_doors = vec![herder_client_core::FrontDoor {
+                    address: "wss://hub.example.com".to_owned(),
+                    expires_at: Some("2026-12-31T00:00:00Z".parse().expect("a time")),
+                    sign_in: false,
+                }];
+            }
+            if long {
+                for machine in &mut fleet {
+                    machine.name = format!("{}-in-the-basement-rack-cabinet", machine.name);
+                }
+            }
+            window.show_machines(&fleet);
+            window.pick_for_test(crate::lists::Section::Hub);
+            settle(Duration::from_millis(1500));
+            window.flush();
+            window
+        };
+        let to_page = |window: &MainWindow| {
+            window
+                .hub_rows()
+                .into_iter()
+                .find(|row| row.has_css_class("remote-card"))
+                .expect("the remote access row")
+                .emit_activate();
+            settle(Duration::from_millis(800));
+        };
+        let window = open(false);
+        shot(&window, "hub");
+        to_page(&window);
+        shot(&window, "page");
+        let machine = window
+            .hub_rows()
+            .into_iter()
+            .find_map(|row| {
+                row.downcast::<adw::ExpanderRow>()
+                    .ok()
+                    .filter(|row| row.has_css_class("machine-routes"))
+            })
+            .expect("a machine's routes");
+        machine.set_expanded(true);
+        shot(&window, "machine");
+        window.root().close();
+        for way in ["own-vpn", "hub-wireguard", "cloudflare", "public-address"] {
+            let page = open(false);
+            to_page(&page);
+            let mut rows: Vec<adw::ExpanderRow> = Vec::new();
+            crate::window::find_all_for_test(page.root().upcast_ref(), &mut rows);
+            let row = rows
+                .into_iter()
+                .find(|row| row.widget_name() == way)
+                .expect("the way in");
+            row.set_expanded(true);
+            // The ways in, on the page's canvas, this one open.
+            let group = row
+                .ancestor(adw::PreferencesGroup::static_type())
+                .expect("the ways in");
+            group.add_css_class("background");
+            settle(Duration::from_millis(1500));
+            capture(&group, &dir.join(format!("way-{way}{suffix}.png")));
+            page.root().close();
+        }
+        // The proxy headers dialog's content in a window of its own: broadway's server
+        // fails presenting a dialog over the full page.
+        let dialog = crate::remote_page::address_headers_dialog(
+            std::rc::Rc::new(crate::view_tests::RemoteOps(std::rc::Rc::default())),
+            &herder_protocol::HostId::new("herder-hub-0"),
+            "wss://hub.example.com",
+            &[
+                "cf-access-client-id".to_owned(),
+                "cf-access-client-secret".to_owned(),
+            ],
+        );
+        let content = dialog.child().expect("the dialog's content");
+        dialog.set_child(None::<&gtk::Widget>);
+        let frame = adw::Window::builder()
+            .default_width(480)
+            .content(&content)
+            .build();
+        frame.present();
+        settle(Duration::from_millis(600));
+        capture(&frame, &dir.join(format!("address-headers{suffix}.png")));
+        frame.close();
+
+        // The confirmation Turn Off… asks, drawn in a window of its own: broadway's server
+        // fails drawing a dialog that opens on an input.
+        let options = crate::remote::Options {
+            hub_wireguard: Some("home.example.net:51820".to_owned()),
+            ..Default::default()
+        };
+        let confirmation =
+            crate::design::confirmation(&crate::remote_page::turning_off(&options, "herder-hub-0"));
+        let frame = adw::Window::builder()
+            .default_width(480)
+            .content(&confirmation.root)
+            .build();
+        frame.present();
+        settle(Duration::from_millis(600));
+        capture(&frame, &dir.join(format!("turn-off-wireguard{suffix}.png")));
+        frame.close();
+        // A fleet with no hub and nothing set up: the one thing to do leads the page.
+        let mut home = crate::lists::tests::machine("studio", "studio", Vec::new());
+        home.address = Some("192.168.1.5:7447".to_owned());
+        home.addresses = vec!["192.168.1.5:7447".to_owned()];
+        let none = MainWindow::new(None);
+        none.present();
+        none.set_size(1200, 900);
+        none.show_machines(&[home]);
+        none.pick_for_test(crate::lists::Section::Hub);
+        settle(Duration::from_millis(800));
+        none.hub_rows()
+            .into_iter()
+            .find(|row| row.has_css_class("remote-card"))
+            .expect("the remote access row")
+            .emit_activate();
+        shot(&none, "none");
+        none.root().close();
+        // Long names at a phone's width, a way open: names cut on one line, nothing off the side.
+        for way in ["own-vpn", "hub-wireguard"] {
+            let page = open(true);
+            to_page(&page);
+            let mut rows: Vec<adw::ExpanderRow> = Vec::new();
+            crate::window::find_all_for_test(page.root().upcast_ref(), &mut rows);
+            let row = rows
+                .into_iter()
+                .find(|row| row.widget_name() == way)
+                .expect("the way in");
+            row.set_expanded(true);
+            if way == "own-vpn" {
+                shot(&page, "long-page");
+            }
+            let group = row
+                .ancestor(adw::PreferencesGroup::static_type())
+                .expect("the ways in");
+            group.add_css_class("background");
+            settle(Duration::from_millis(1500));
+            capture(&group, &dir.join(format!("long-{way}{suffix}.png")));
+            page.root().close();
         }
     }
-
-    let dialog = crate::remote_page::address_headers(
-        &window.root(),
-        std::rc::Rc::new(crate::view_tests::RemoteOps(std::rc::Rc::default())),
-        &herder_protocol::HostId::new("herder-hub-0"),
-        "wss://hub.example.com",
-        &[
-            "cf-access-client-id".to_owned(),
-            "cf-access-client-secret".to_owned(),
-        ],
-    );
-    settle(Duration::from_millis(800));
-    capture(&dialog, &dir.join("address-headers.png"));
-    dialog.close();
 }
 
 /// An agent's `request_secret` and `store_secret` cards, as the Mac's request-secret
@@ -1514,6 +1817,10 @@ fn session_extras_screenshots() {
     crate::theme::load();
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(false);
+    }
+    // Dark, as the app draws; `HERDER_SCREENSHOT_SCHEME=light` draws them light instead.
+    if std::env::var("HERDER_SCREENSHOT_SCHEME").as_deref() == Ok("light") {
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
     }
     let dir = out_dir("linux-session-extras");
     let key = SessionKey {
@@ -1914,4 +2221,100 @@ fn destructive_screenshots() {
         entry.set_text("depl");
     }
     dialog("linux-delete-skill-typed.png");
+}
+
+/// The design system's gallery, in dark and light:
+/// `cargo test -p herder-gtk design_gallery_screenshots -- --ignored` writes them to
+/// `docs/screenshots/ds-1/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn design_gallery_screenshots() {
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("ds-1");
+    for (scheme, name) in [
+        (adw::ColorScheme::ForceDark, "dark"),
+        (adw::ColorScheme::ForceLight, "light"),
+    ] {
+        adw::StyleManager::default().set_color_scheme(scheme);
+        for (screen, widget, width, height) in crate::design::screens(false) {
+            let window = adw::Window::builder()
+                .default_width(width)
+                .default_height(height)
+                .content(&widget)
+                .build();
+            window.present();
+            settle(Duration::from_millis(1500));
+            capture(&widget, &dir.join(format!("linux-{screen}-{name}.png")));
+            window.close();
+        }
+    }
+}
+
+/// A failed call's toast over the window, as the client's terse error said it and as
+/// `app::describe` says it now (the app is dark only):
+/// `cargo test -p herder-gtk error_toast_screenshots -- --ignored` writes them to
+/// `docs/screenshots/ds-12/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn error_toast_screenshots() {
+    let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let _runtime = runtime.enter();
+    let client = crate::app::open_demo().expect("the demo opens");
+    let dir = out_dir("ds-12");
+    let error = || herder_client_core::Error::Unreachable {
+        message: "connection refused".into(),
+    };
+    for (name, text) in [
+        ("error-toast-before.png", error().to_string()),
+        ("error-toast-after.png", crate::app::describe(error())),
+    ] {
+        let window = demo_window(&client);
+        window.toast(&text);
+        settle(Duration::from_millis(800));
+        capture(&window.root(), &dir.join(name));
+        window.root().close();
+    }
+}
+
+/// Unlinking a machine from its hub, as the machine page asks it, dark and light:
+/// `cargo test -p herder-gtk unlink_screenshots -- --ignored` writes them to
+/// `docs/screenshots/ds-15/`.
+#[gtk::test]
+#[ignore = "writes the PR's screenshots; needs a display"]
+fn unlink_screenshots() {
+    adw::init().expect("libadwaita initializes");
+    crate::theme::load();
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+    let dir = out_dir("ds-15");
+    let linked = herder_protocol::LinkedHub {
+        address: "10.0.0.9:7447".to_owned(),
+        fingerprint: "ab12cd34".to_owned(),
+        backup: true,
+        secrets: true,
+        cliproxyapi: None,
+    };
+    for (scheme, name) in [
+        (adw::ColorScheme::ForceDark, "dark"),
+        (adw::ColorScheme::ForceLight, "light"),
+    ] {
+        adw::StyleManager::default().set_color_scheme(scheme);
+        let action = crate::machine_page::unlinking("devbox", &linked, Some("home-hub"));
+        let view = crate::design::confirmation(&action);
+        let (_, height, _, _) = view.root.measure(gtk::Orientation::Vertical, 480);
+        let window = adw::Window::builder()
+            .default_width(480)
+            .default_height(height)
+            .content(&view.root)
+            .build();
+        window.present();
+        settle(Duration::from_millis(1000));
+        capture(&window, &dir.join(format!("linux-unlink-{name}.png")));
+        window.close();
+    }
 }

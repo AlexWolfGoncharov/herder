@@ -3,8 +3,8 @@ import Herder
 @testable import HerderKit
 import Testing
 
-/// What a removal asks first: the object by its identity, where it goes from, what is lost, and
-/// a name to type where nothing brings it back across the fleet.
+/// What a removal asks first: what kind of thing goes, then (in the sheet) its name and where it
+/// goes from, what is lost, and a name to type where nothing brings it back across the fleet.
 @MainActor struct DestructiveConfirmationTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -12,11 +12,11 @@ import Testing
         DestructiveAction(verb: "Remove", object: "MCP server", identity: "linear", scope: scope, recovery: recovery) { nil }
     }
 
-    @Test func aRemovalNamesItsObjectAndScopeInTheQuestionAndTheButton() {
+    @Test func aRemovalNamesItsObjectInTheQuestionAndItsScopeOnTheButton() {
         let one = action(.machine("trash-can-01"), recovery: "Add it again.")
-        #expect(one.title == "Remove MCP server linear from trash-can-01?")
+        #expect(one.title == "Remove this MCP server?")
         #expect(one.confirmTitle == "Remove from trash-can-01")
-        #expect(action(.hub(""), recovery: nil).title == "Remove MCP server linear from the hub?")
+        #expect(action(.hub(""), recovery: nil).confirmTitle == "Remove from the hub")
     }
 
     @Test func whatCannotBeUndoneOrReachesSeveralMachinesIsTypedFirst() {
@@ -31,25 +31,25 @@ import Testing
     }
 
     @Test func theHubPageAsksTheSameAsTheProvidersList() {
-        let login = ProviderLogin(name: "claude-sam.security@example.com.json", provider: "claude", label: "Sam Secutity",
+        let login = ProviderLogin(name: "claude-sam.security@example.com.json", provider: "claude", label: "Sam Security",
                                   email: "sam.security@example.com", pin: "security", state: .active, until: nil,
                                   message: nil)
         let asked = HubPage.removal(of: login, hub: "home-hub") { nil }
-        #expect(asked.title == "Delete hub login sam.security@example.com from hub home-hub?")
-        #expect(asked.detail == "Sam Secutity")
+        #expect(asked.title == "Delete this hub login?")
+        #expect(asked.detail == "Sam Security")
         #expect(asked.needsTyping)
-        #expect(asked.irreversible
-                == "The sign-in is deleted. To use sam.security@example.com again, someone has to sign in to Claude again.")
+        #expect(asked.irreversible == "The sign-in is deleted. Someone has to sign in to Claude again to use it.")
     }
 
     @Test func aSecretsValueIsGoneForGoodSoItsNameIsTyped() {
         let secret = SecretInfo(set: "prod", name: "STRIPE_KEY", description: "", updatedAt: "2026-12-01T00:00:00Z")
-        let asked = HubPage.Deleting.secret(secret).action(hub: "home-hub") { nil }
-        #expect(asked.title == "Delete secret STRIPE_KEY from hub home-hub?")
+        let asked = HubSecretsTab(secrets: HubSecrets(hub: "h-hub") { _ in .applied }, hub: nil).deletion(of: secret)
+        #expect(asked.title == "Delete this secret?")
         #expect(asked.detail == "In the set prod")
         #expect(asked.recovery == nil)
         #expect(asked.needsTyping)
-        #expect(asked.irreversible == "Its value is deleted. To use it again, someone has to enter the value again.")
+        #expect(asked.irreversible
+            == "Its value is deleted, and herder never keeps a copy. To use STRIPE_KEY again, add it and paste the value again.")
     }
 
     @Test func twoPasskeysOrDevicesOfOneKindReadApart() {

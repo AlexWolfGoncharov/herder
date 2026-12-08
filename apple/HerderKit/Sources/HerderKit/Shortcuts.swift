@@ -11,7 +11,7 @@ import KeyboardShortcuts
 enum Shortcut: String, CaseIterable, Identifiable, Sendable {
     case newSession, newChat, speakToChat, reconnect, cheatSheet
     case sidebar, sessionList, inspector
-    case board, chats, bots, providers, skills, hub, back
+    case board, machines, providers, hub, bots, chats, skills, back
     case commentSelection, dictate, send, find, previousMatch, nextMatch, terminal
     case previousArtifact, nextArtifact, fitWidth, zoomOut, actualSize, zoomIn, saveArtifact
 
@@ -33,7 +33,7 @@ enum Shortcut: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .newSession, .newChat, .speakToChat, .reconnect, .cheatSheet: .general
         case .sidebar, .sessionList, .inspector: .view
-        case .board, .chats, .bots, .providers, .skills, .hub, .back: .go
+        case .board, .machines, .providers, .hub, .bots, .chats, .skills, .back: .go
         case .commentSelection, .dictate, .send, .find, .previousMatch, .nextMatch, .terminal: .session
         case .previousArtifact, .nextArtifact, .fitWidth, .zoomOut, .actualSize, .zoomIn, .saveArtifact: .artifacts
         }
@@ -49,7 +49,7 @@ enum Shortcut: String, CaseIterable, Identifiable, Sendable {
         case .sidebar: "Collapse or Expand the Sidebar"
         case .sessionList: "Hide or Show the Session List"
         case .inspector: "Events and Statistics"
-        case .board, .chats, .bots, .providers, .skills, .hub: section?.title ?? ""
+        case .board, .machines, .providers, .hub, .bots, .chats, .skills: section?.title ?? ""
         case .back: "Back"
         case .dictate: "Dictate"
         case .send: "Send"
@@ -81,6 +81,7 @@ enum Shortcut: String, CaseIterable, Identifiable, Sendable {
     var section: AppCommand.Section? {
         switch self {
         case .board: .board
+        case .machines: .machines
         case .chats: .chats
         case .bots: .bots
         case .providers: .providers
@@ -107,7 +108,7 @@ enum Shortcut: String, CaseIterable, Identifiable, Sendable {
         case .sidebar: KeyboardShortcut("\\", modifiers: [.command, .shift])
         case .sessionList: KeyboardShortcut("\\")
         case .inspector: KeyboardShortcut("i", modifiers: [.command, .option])
-        case .board, .chats, .bots, .providers, .skills, .hub:
+        case .board, .machines, .providers, .hub, .bots, .chats, .skills:
             KeyboardShortcut(KeyEquivalent(section?.key ?? "1"))
         case .back, .previousArtifact: KeyboardShortcut("[")
         case .dictate: KeyboardShortcut("d", modifiers: [.command, .shift])
@@ -122,7 +123,7 @@ enum Shortcut: String, CaseIterable, Identifiable, Sendable {
         case .zoomOut: KeyboardShortcut("-")
         case .actualSize: KeyboardShortcut("0")
         case .zoomIn: KeyboardShortcut("=")
-        case .saveArtifact: KeyboardShortcut("s")
+        case .saveArtifact: KeyboardShortcut("s", modifiers: [.command, .shift])
         }
     }
 
@@ -171,7 +172,7 @@ struct KeyGroup: Identifiable, Equatable {
             Row(title: "Send", key: "↩"), Row(title: "New Line", key: "⇧↩"), Row(title: "Complete a Skill", key: "⇥"),
         ])]
         #if os(macOS)
-        groups.append(KeyGroup(title: "Board", rows: [
+        groups.append(KeyGroup(title: "Sessions", rows: [
             Row(title: "Next Task", key: "J"), Row(title: "Previous Task", key: "K"), Row(title: "Open", key: "↩"),
             Row(title: "Archive", key: "E"), Row(title: "Undo", key: "⌘Z"),
         ]))

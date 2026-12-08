@@ -23,6 +23,7 @@ struct DetailPage<Leading: View, Actions: View, Content: View>: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
+    @Environment(\.touchLayout) private var touch
 
     /// A page with at least this many sections is long enough for an index.
     static var indexedFrom: Int { 4 }
@@ -68,7 +69,8 @@ struct DetailPage<Leading: View, Actions: View, Content: View>: View {
         #if os(iOS)
         sizeClass == .regular && sections.count >= Self.indexedFrom
         #else
-        sections.count >= Self.indexedFrom
+        // A test drawing the iPhone's page on the Mac sets `touchLayout`: no index, as there.
+        !touch && sections.count >= Self.indexedFrom
         #endif
     }
 
@@ -82,8 +84,9 @@ struct DetailPage<Leading: View, Actions: View, Content: View>: View {
                         Text(title).font(Theme.page).foregroundStyle(Theme.text).lineLimit(1)
                         if let chip { chip }
                     }
+                    // In the touch layout a long title wraps to a second line, no more, rather than being cut.
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(Theme.page).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(title).font(Theme.page).foregroundStyle(Theme.text).lineLimit(touch ? 2 : 1)
                         if let chip { chip }
                     }
                 }
@@ -195,25 +198,6 @@ private struct SectionIndex: View {
     }
 }
 
-/// A coloured dot and a word or two after a page's title: "Connected · 38 ms".
-struct StatusChip: View {
-    let text: String
-    var urgency = Urgency.quiet
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(urgency == .done ? Theme.switchOn : urgency.color).frame(width: 7, height: 7)
-            Text(text).lineLimit(1)
-        }
-        .font(Theme.meta.weight(.medium))
-        .foregroundStyle(Theme.secondary)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3)
-        .background(Theme.raised, in: .capsule)
-        .fixedSize()
-    }
-}
-
 /// What is wrong on a page, first after its header; each `AttentionRow` carries its fix. A page
 /// shows it only when there is something in it.
 struct NeedsAttention<Content: View>: View {
@@ -221,10 +205,9 @@ struct NeedsAttention<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(title: "Needs attention", tint: Theme.accent)
+            SectionHeader("Needs attention")
             VStack(spacing: 0) { content }
-                .background(.card, in: .rect(cornerRadius: Theme.corner))
-                .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(Theme.accent.opacity(0.45)))
+                .surface()
         }
         .detailSection("Needs attention")
     }
@@ -241,9 +224,9 @@ struct AttentionRow<Fix: View>: View {
         HStack(spacing: 12) {
             Circle().fill(urgency.color).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                Text(title).font(Theme.label).foregroundStyle(Theme.text)
                 if !detail.isEmpty {
-                    Text(detail).font(.caption).foregroundStyle(Theme.tertiary).lineLimit(2)
+                    Text(detail).font(Theme.meta).foregroundStyle(Theme.tertiary).lineLimit(2)
                 }
             }
             Spacer(minLength: 12)
@@ -265,7 +248,7 @@ struct AboutSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } } label: {
                 HStack(spacing: 6) {
-                    SectionHeading(title: "About")
+                    SectionHeader("About")
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(Theme.secondary)
@@ -280,44 +263,25 @@ struct AboutSection<Content: View>: View {
                 VStack(alignment: .leading, spacing: 10) { content }
                     .padding(Theme.cellPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.card, in: .rect(cornerRadius: Theme.corner))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(Theme.stroke.opacity(0.6)))
+                    .surface()
             }
         }
         .detailSection("About")
     }
 }
 
-/// What cannot be undone from a page, last on it, each a `SettingRow` with a `DangerButton`.
+/// What cannot be undone from a page, last on it, each a `SettingRow` with a `DangerButton` that
+/// opens a `DestructiveConfirmation`.
 struct DangerZone<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(title: "Danger zone", tint: Theme.danger)
+            SectionHeader("Danger zone")
             VStack(spacing: 0) { content }
-                .background(.card, in: .rect(cornerRadius: Theme.corner))
-                .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(Theme.danger.opacity(0.4)))
+                .surface()
         }
         .detailSection("Danger zone")
-    }
-}
-
-/// The button of a `DangerZone` row: it asks before it acts, so its title ends in "…".
-struct DangerButton: View {
-    let title: String
-    let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        Button(title, role: .destructive, action: action)
-            .buttonStyle(.plain)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Theme.danger)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(Theme.raised, in: .rect(cornerRadius: 7))
-            .opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -383,7 +347,7 @@ struct SaveMark: View {
 #Preview("DetailPage") {
     DetailPage(title: "trash-can-01", chip: StatusChip(text: "Connected · 38 ms", urgency: .done),
                status: "owner · 2 running · Linux") {
-        PaneButton(title: "Open Terminal", symbol: "terminal", prominent: true) {}
+        PaneButton(title: "Open terminal", symbol: "terminal", prominent: true) {}
     } content: {
         NeedsAttention {
             AttentionRow(title: "Claude · ops is signed out", detail: "2 sessions waiting") {

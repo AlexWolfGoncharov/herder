@@ -96,7 +96,7 @@ enum ProvidersFixture {
                             endpoint: "http://10.0.0.5:8317", keySecret: AccountDraft.hubKeySecret)
         let hubLogins = [
             hubLogin("sam", label: "sam@example.com", email: "sam@example.com", session: 18, week: 64),
-            hubLogin("security", label: "Sam Secutity", email: "sam.security@example.com", session: 4, week: 22),
+            hubLogin("security", label: "Sam Security", email: "sam.security@example.com", session: 4, week: 22),
             hubLogin("spare", label: "Spare", email: "spare@example.com", fallback: true),
         ]
         let host = { (id: HostId) in FleetHost(hostId: id, hostName: id, online: true, lastSeen: now.ISO8601Format()) }
@@ -120,6 +120,26 @@ enum ProvidersFixture {
                         needsLogin: ISO8601DateFormatter().string(from: now.addingTimeInterval(-20 * 60))),
             ]),
             machine("hub", name: "home-hub", sessions: [], hosts: [host("mac"), host("can")]),
+        ]
+    }
+
+    /// A fleet of long names: an email of 40-odd characters as a hub login and as a machine
+    /// login, a long display label, and machines whose names run long.
+    static func longNameMachines(now: Date = .now) -> [Machine] {
+        let resets = ISO8601DateFormatter().string(from: now.addingTimeInterval(3 * 3_600))
+        let windows = [UsageWindow(window: "five_hour", usedPercent: 74, resetsAt: resets),
+                       UsageWindow(window: "seven_day", usedPercent: 31, resetsAt: resets)]
+        let email = "maximilian.vandenberg-oppenheimer@longcompanyname.example.com"
+        let mine = Account(accountId: "claude", provider: "claude", label: "Platform engineering on-call rotation",
+                           configDir: nil, email: email, usage: windows)
+        let hubLogin = Account(accountId: "hub-max", provider: "claude", label: email, configDir: nil, email: email,
+                               usage: windows, endpoint: "http://10.0.0.5:8317", keySecret: AccountDraft.hubKeySecret,
+                               hubLogin: "claude-\(email).json")
+        let host = { (id: HostId) in FleetHost(hostId: id, hostName: id, online: true, lastSeen: now.ISO8601Format()) }
+        return [
+            machine("a", name: "build-server-eu-west-production-01", sessions: [], accounts: [mine, hubLogin]),
+            machine("b", name: "maximilians-macbook-pro-16-inch", sessions: [], accounts: [mine, hubLogin]),
+            machine("hub", name: "headquarters-hub-frankfurt", sessions: [], hosts: [host("a"), host("b")]),
         ]
     }
 

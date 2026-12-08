@@ -316,6 +316,17 @@ fn the_composer_leads_with_attach_and_ends_with_send() {
     );
 }
 
+/// The editor keeps at least a line, so its placeholder never sits over the controls.
+#[gtk::test]
+fn the_composer_editor_is_at_least_a_line_tall() {
+    let (window, _) = open("switched");
+    window.present();
+    window.set_size(1100, 760);
+    settle(Duration::from_millis(300));
+    let height = window.session_view().editor_height();
+    assert!(height >= 32, "the editor is {height} px tall");
+}
+
 #[gtk::test]
 fn the_composer_attaches_images_and_sends_them_with_the_prompt() {
     let (window, sent) = open("chat");
@@ -419,7 +430,7 @@ fn the_controls_switch_account_provider_model_and_mode() {
     let view = window.session_view();
     assert_eq!(
         view.controls(),
-        ("claude-main".into(), "claude-opus-4".into(), "ask".into())
+        ("claude-main".into(), "claude-opus-4".into(), "Ask".into())
     );
     // Same provider: the conversation continues; another provider replays the transcript.
     view.pick_account(1);
@@ -485,18 +496,21 @@ fn the_sessions_prs_list_over_the_transcript_open_link_and_unlink() {
         "#9",
         "Document the health endpoint",
         "draft",
-        "… ci",
         "#12",
         "Add a health endpoint",
         "open",
-        "✓ ci",
-        "… review",
-        "✓ merge",
         "herder/api",
     ] {
         assert!(
             texts.iter().any(|text| text == wanted),
             "{wanted} in {texts:?}"
+        );
+    }
+    // Each check is its mark, then its word.
+    for wanted in [["…", "ci"], ["✓", "ci"], ["…", "review"], ["✓", "merge"]] {
+        assert!(
+            texts.windows(2).any(|pair| pair == wanted),
+            "{wanted:?} in {texts:?}"
         );
     }
     // Live first, in the order they were linked.
@@ -598,7 +612,14 @@ fn an_owner_removes_an_account_after_confirming_and_sees_a_refusal() {
     settle(Duration::from_millis(50));
     // What the page's sections asked the machine for.
     sent.borrow_mut().clear();
-    let texts = window.hub_texts();
+    // Identifiers carry word joiners so they never break inside; compare their words.
+    let plain = |texts: Vec<String>| -> Vec<String> {
+        texts
+            .into_iter()
+            .map(|text| text.replace(['\u{2060}', '\u{200B}'], ""))
+            .collect()
+    };
+    let texts = plain(window.hub_texts());
     for wanted in [
         "Accounts",
         "Claude (work)",
@@ -618,7 +639,7 @@ fn an_owner_removes_an_account_after_confirming_and_sees_a_refusal() {
     // Cancelling sends nothing.
     removes[2].emit_clicked();
     settle(Duration::from_millis(50));
-    let texts = window.window_texts();
+    let texts = plain(window.window_texts());
     assert!(
         has(&texts, "Remove Codex login Codex from box?"),
         "{texts:?}"
@@ -659,7 +680,7 @@ fn an_owner_removes_an_account_after_confirming_and_sees_a_refusal() {
     // A member sees the accounts but cannot remove them.
     fleet[0].role = Some(herder_protocol::Role::Member);
     window.show_machines(&fleet);
-    assert!(has(&window.hub_texts(), "Claude (work)"));
+    assert!(has(&plain(window.hub_texts()), "Claude (work)"));
     assert!(window.machines_buttons("Remove Account…").is_empty());
 }
 
@@ -784,7 +805,7 @@ fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
     window.show_machines(&two_hubs());
     window.pick_for_test(crate::lists::Section::Hub);
     window.root().present();
-    let card = "home-hub · Reached at home only · set up access from anywhere";
+    let card = "home-hub · Reached only at home";
     until("the hubs' remote access", || {
         settle(Duration::from_millis(10));
         has(&window.hub_texts(), card)
@@ -809,7 +830,7 @@ fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
         "spare",
         "Remote access",
         card,
-        "office-hub · Reached at home only · set up access from anywhere",
+        "office-hub · Reached only at home",
     ];
     let places: Vec<usize> = order.iter().map(|wanted| at(wanted)).collect();
     assert!(places.is_sorted(), "{order:?} in order in {texts:?}");
@@ -838,10 +859,7 @@ fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
         window
             .hub_rows()
             .into_iter()
-            .find(|row| {
-                row.title()
-                    .starts_with(&format!("Remote access, {name} · "))
-            })
+            .find(|row| row.title().starts_with(&format!("{name} · ")))
             .expect("the card")
             .emit_activate();
         settle(Duration::from_millis(50));
@@ -858,9 +876,11 @@ fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
     let texts = window.hub_texts();
     for wanted in [
         "Remote access · home-hub",
-        "On, at home.example.net:51900 · not used on this device",
-        "Up at hub.example.com",
-        "Turn Off",
+        "On · not used here",
+        "Use on this device",
+        "home.example.net:51900",
+        "hub.example.com",
+        "Turn off on hub…",
         "Change…",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
@@ -868,10 +888,10 @@ fn hub_hangs_each_hubs_machines_under_it_with_its_remote_access() {
 
     // Using it on this device enrolls through the client, then asks the hub again.
     let asked_before = asked.borrow().len();
-    let switch = window
-        .hub_rows()
-        .into_iter()
-        .find_map(|row| row.downcast::<adw::SwitchRow>().ok())
+    let switches: Vec<gtk::Switch> = all_in(&window);
+    let switch = switches
+        .iter()
+        .find(|switch| switch.widget_name() == "use-on-this-device")
         .expect("the switch");
     switch.set_active(true);
     settle(Duration::from_millis(50));
@@ -967,15 +987,13 @@ fn integrations_lists_the_machines_bots_then_the_catalog() {
         "laptop is offline.",
         "Available",
         "Talk to sessions from Slack: DMs, channels and threads, approvals with a tap.",
-        "GitHub",
-        "PagerDuty",
     ] {
         assert!(
             texts.iter().any(|text| text == wanted),
             "{wanted} in {texts:?}"
         );
     }
-    // Slack and Telegram install; the nine others are coming soon, with no action.
+    // Slack and Telegram install; the nine others are named on one coming-soon line.
     let rows = window.integrations_rows();
     let mut installs = 0;
     for row in &rows {
@@ -990,13 +1008,10 @@ fn integrations_lists_the_machines_bots_then_the_catalog() {
     assert_eq!(installs, 2);
     assert_eq!(
         texts.iter().filter(|text| *text == "Coming soon").count(),
-        9
+        1
     );
-    let soon = rows
-        .iter()
-        .find(|row| row.title() == "GitHub")
-        .expect("GitHub's row");
-    assert!(!soon.is_activatable());
+    assert!(texts.iter().any(|text| text.starts_with("GitHub, Linear")));
+    assert!(!rows.iter().any(|row| row.title() == "GitHub"));
     // The bot this device can't manage does not open.
     let ops = rows
         .iter()
@@ -1018,7 +1033,7 @@ fn integrations_lists_the_machines_bots_then_the_catalog() {
         "New threads",
         "Project",
         "api",
-        "Remove this bot",
+        "Remove bot",
     ] {
         assert!(
             texts.iter().any(|text| text == wanted),
@@ -1032,7 +1047,10 @@ fn integrations_lists_the_machines_bots_then_the_catalog() {
     // Alex is a driver; make them an approver.
     let alex = picks
         .iter()
-        .find(|pick| pick.tooltip_text().as_deref() == Some("Role of Alex"))
+        .find(|pick| {
+            pick.tooltip_text()
+                .is_some_and(|tip| tip.starts_with("Role of Alex\n"))
+        })
         .expect("Alex's role");
     assert_eq!(alex.selected(), 0);
     sent.borrow_mut().clear();
@@ -1048,6 +1066,33 @@ fn integrations_lists_the_machines_bots_then_the_catalog() {
         .expect("the bot put");
     let alex = &put.allow[1];
     assert!(alex.dm && alex.channels && alex.approve && !alex.owner);
+
+    // People's one action, Add…, sits on its header and asks for the person.
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    for row in window.integrations_rows() {
+        if let Some(group) = row.ancestor(adw::PreferencesGroup::static_type()) {
+            crate::window::find_all_for_test(&group, &mut buttons);
+        }
+    }
+    buttons
+        .iter()
+        .find(|button| button.tooltip_text().as_deref() == Some("Add person"))
+        .expect("People's Add…")
+        .emit_clicked();
+    settle(Duration::from_millis(50));
+    let ask = top_dialog(&window)
+        .downcast::<adw::AlertDialog>()
+        .expect("the add-person dialog");
+    assert_eq!(ask.heading().as_deref(), Some("Add person"));
+    entry(&ask, "Member ID").set_text("u04jo0004");
+    entry(&ask, "Name").set_text("Jo");
+    sent.borrow_mut().clear();
+    ask.emit_by_name_with_details::<()>("response", glib::Quark::from_str("add"), &[&"add"]);
+    settle(Duration::from_millis(50));
+    assert!(sent.borrow().iter().any(|(_, command)| matches!(
+        command,
+        CommandBody::PutBot { bot } if bot.allow.iter().any(|u| u.external_user_id == "U04JO0004" && u.display_name == "Jo")
+    )));
 }
 
 /// A machine's settings as a daemon sends them: `mcp_servers` and `public_addresses` as given.
@@ -1182,8 +1227,8 @@ fn a_machine_page_shows_its_sections_and_sends_their_changes() {
         "Backup",
         "Back up sessions",
         "Secrets",
-        "Secrets from home-hub",
-        "Fetch secrets",
+        "Linked to home-hub",
+        "Fetch secrets from home-hub",
         "Public addresses",
         "home.example.net:7447",
         "Connection",
@@ -1199,9 +1244,9 @@ fn a_machine_page_shows_its_sections_and_sends_their_changes() {
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
-    // Backs up to the hub this device pairs with, by its fingerprint.
+    // Linked to the hub this device pairs with, by its fingerprint.
     assert!(
-        texts.iter().any(|t| t.starts_with("Backs up to ")),
+        texts.iter().any(|t| t.starts_with("Linked to ")),
         "{texts:?}"
     );
 
@@ -1259,7 +1304,7 @@ fn shown_dialog<D: IsA<gtk::Widget>>(window: &MainWindow) -> D {
 fn cheat_sheet_keys(window: &MainWindow) -> Vec<(String, String)> {
     window.act("win.cheat-sheet");
     let sheet: adw::Dialog = shown_dialog(window);
-    assert_eq!(sheet.title(), "Keyboard Shortcuts");
+    assert_eq!(sheet.title(), "Keyboard shortcuts");
     let mut caps: Vec<gtk::ShortcutLabel> = Vec::new();
     crate::window::find_all_for_test(sheet.upcast_ref(), &mut caps);
     let keys = caps
@@ -1299,7 +1344,7 @@ fn the_cheat_sheet_lists_every_shortcut_by_group_with_its_key() {
         key("Collapse or Expand the Sidebar"),
         Some("<Shift><Control>backslash")
     );
-    assert_eq!(key("Board"), Some("<Control>1"));
+    assert_eq!(key("Sessions"), Some("<Control>1"));
     assert_eq!(key("Integrations"), Some("<Control>4"));
     assert_eq!(key("Send"), Some("Return"));
     assert_eq!(key("New Line"), Some("<Shift>Return"));
@@ -1307,10 +1352,10 @@ fn the_cheat_sheet_lists_every_shortcut_by_group_with_its_key() {
     window.act("win.cheat-sheet");
     let texts = window.window_texts();
     for heading in [
-        "GENERAL",
-        "VIEW",
-        "GO",
-        "COMPOSER",
+        "General",
+        "View",
+        "Go",
+        "Composer",
         "Change them in Settings (Ctrl+,)",
     ] {
         assert!(has(&texts, heading), "{heading} in {texts:?}");
@@ -1435,7 +1480,7 @@ fn the_go_and_view_shortcuts_pick_their_section_and_fold_the_sidebar() {
     assert_eq!(window.main_page(), "tasks");
     assert_eq!(window.list_title().0, "Chats");
     window.act("win.go-board");
-    assert_eq!(window.list_title().0, "Board");
+    assert_eq!(window.list_title().0, "Sessions");
     let shown = window.shows_sidebar();
     window.act("win.toggle-sidebar");
     assert_eq!(window.shows_sidebar(), !shown);
@@ -1480,8 +1525,33 @@ fn skills_lists_the_library_and_its_switches_and_writes_through_the_sheets() {
     let (window, sent) = skills_window();
     window.pick_for_test(crate::lists::Section::Skills);
     let skills = window.skills();
-    assert_eq!(skills.tab_titles(), ["Library 2", "Account 1", "Project 1"]);
+    assert_eq!(
+        skills.tab_titles(),
+        ["Library 2", "Accounts 1", "Projects 1"]
+    );
+    // What a tab is for is behind the info button, which follows the shown tab.
+    let about = |tab: crate::skills::Tab| {
+        let mut buttons: Vec<gtk::Button> = Vec::new();
+        crate::window::find_all_for_test(window.root().upcast_ref(), &mut buttons);
+        buttons
+            .iter()
+            .any(|b| b.tooltip_text().as_deref() == Some(tab.about()))
+    };
+    assert!(about(crate::skills::Tab::Library));
+    let account = skills.rows(crate::skills::Tab::Account);
+    let page = account.first().expect("an account skill");
+    let stack = page
+        .ancestor(gtk::Stack::static_type())
+        .and_downcast::<gtk::Stack>()
+        .expect("the tabs");
+    let shown = page
+        .ancestor(adw::PreferencesPage::static_type())
+        .expect("the account tab");
+    stack.set_visible_child(&shown);
+    assert!(about(crate::skills::Tab::Account) && !about(crate::skills::Tab::Library));
+    stack.set_visible_child_name("library");
     let texts = skills.texts();
+    assert!(!has(&texts, crate::skills::Tab::Library.about()));
     for wanted in [
         "review-pr",
         "Review a pull request for bugs and style",
@@ -1495,6 +1565,20 @@ fn skills_lists_the_library_and_its_switches_and_writes_through_the_sheets() {
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
+    // A long name and the status wrap in a narrow window rather than being cut.
+    let mut labels: Vec<gtk::Label> = Vec::new();
+    crate::window::find_all_for_test(window.root().upcast_ref(), &mut labels);
+    let status = labels
+        .iter()
+        .find(|label| label.label().contains("in library"))
+        .expect("the status line");
+    assert!(status.wraps() && status.ellipsize() == gtk::pango::EllipsizeMode::None);
+    let skill = skills
+        .rows(crate::skills::Tab::Library)
+        .into_iter()
+        .find_map(|row| row.downcast::<adw::ExpanderRow>().ok())
+        .expect("a skill row");
+    assert_eq!(skill.title_lines(), 3);
 
     // review-pr's switch on laptop turns it on there only; deploy is not on laptop yet.
     let rows = skills.rows(crate::skills::Tab::Library);
@@ -1523,14 +1607,13 @@ fn skills_lists_the_library_and_its_switches_and_writes_through_the_sheets() {
             }
         ))
     );
-    assert!(has(&skills.texts(), "laptop is behind; pull to get deploy"));
+    assert!(has(&skills.texts(), "Behind; pull to get it"));
 
     // New Skill writes a SKILL.md through devbox, which laptop pulls from.
     let (pull, import, new_skill) = skills.header_buttons();
     assert!(pull.is_visible() && import.is_visible() && new_skill.is_visible());
     new_skill.emit_clicked();
     let editor: adw::Dialog = top_dialog(&window);
-    assert!(has(&window.window_texts(), "Agents use it as `$name`."));
     let mut buttons: Vec<gtk::Button> = Vec::new();
     crate::window::find_all_for_test(editor.upcast_ref(), &mut buttons);
     let save = buttons
@@ -1559,6 +1642,36 @@ fn skills_lists_the_library_and_its_switches_and_writes_through_the_sheets() {
         "---\nname: summarise\ndescription: Summarise a thread\n---\n\n\n"
     );
     assert_eq!(sent.borrow().len(), 1);
+
+    // A new skill named as one of the library's replaces it, so it asks first and sends
+    // nothing until confirmed.
+    new_skill.emit_clicked();
+    let editor: adw::Dialog = top_dialog(&window);
+    entry(&editor, "Name").set_text("deploy");
+    entry(&editor, "Description").set_text("Ship it");
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(editor.upcast_ref(), &mut buttons);
+    let replace = buttons
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Replace…"))
+        .expect("Replace…");
+    sent.borrow_mut().clear();
+    replace.emit_clicked();
+    let confirmation: adw::Dialog = top_dialog(&window);
+    assert_eq!(confirmation.title(), "Replace this skill?");
+    // Its red button names where the skill is replaced.
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(confirmation.upcast_ref(), &mut buttons);
+    assert!(
+        buttons
+            .iter()
+            .any(|b| b.label().as_deref() == Some("Replace on all your machines")),
+        "no Replace on all your machines"
+    );
+    assert!(sent.borrow().is_empty());
+    confirmation.close();
+    editor.close();
+    settle(Duration::from_millis(50));
 
     // Import from git.
     import.emit_clicked();
@@ -1603,21 +1716,25 @@ fn skills_lists_the_library_and_its_switches_and_writes_through_the_sheets() {
         .find(|b| b.tooltip_text().as_deref() == Some("Delete deploy"))
         .expect("Delete deploy")
         .emit_clicked();
-    assert!(has(
-        &window.window_texts(),
-        "Delete skill deploy from all your machines?"
-    ));
-    // It cannot be undone and reaches every machine: its name is typed first.
-    let mut dialogs: Vec<adw::AlertDialog> = Vec::new();
-    crate::window::find_all_for_test(window.root().upcast_ref(), &mut dialogs);
-    let dialog = dialogs.last().expect("the confirmation").clone();
-    assert!(!dialog.is_response_enabled(crate::destructive::CONFIRM));
-    let mut entries: Vec<gtk::Entry> = Vec::new();
-    crate::window::find_all_for_test(dialog.upcast_ref(), &mut entries);
-    entries[0].set_text("deploy");
-    assert!(dialog.is_response_enabled(crate::destructive::CONFIRM));
+    // It names the skill and every machine, and, as it reaches all of them, wants the name typed.
+    let confirmation: adw::Dialog = top_dialog(&window);
+    assert_eq!(confirmation.title(), "Delete this skill?");
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(confirmation.upcast_ref(), &mut buttons);
+    let delete = buttons
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Delete from all your machines"))
+        .expect("Delete from all your machines");
+    assert!(!delete.is_sensitive());
+    let mut entries: Vec<adw::EntryRow> = Vec::new();
+    crate::window::find_all_for_test(confirmation.upcast_ref(), &mut entries);
+    entries
+        .first()
+        .expect("the name to type")
+        .set_text("deploy");
+    assert!(delete.is_sensitive());
     sent.borrow_mut().clear();
-    window.respond(crate::destructive::CONFIRM);
+    delete.emit_clicked();
     until("the delete is sent", || !sent.borrow().is_empty());
     assert_eq!(
         sent.borrow()[0],
@@ -1649,6 +1766,7 @@ fn a_projects_settings_show_where_it_is_and_send_their_changes() {
         "/home/dev/src/web",
         "1 session",
         "Not cloned · clones git@github.com:acme/web.git into its projects folder",
+        "MCP servers &amp; skills",
         "1 checked-in skill",
         "Danger zone",
     ] {
@@ -1772,9 +1890,7 @@ fn a_bots_person_sheet_changes_their_switches_and_herder_user() {
         &HostId::new("studio"),
         &herder_protocol::BotId::new("trash-can"),
     );
-    until("the memory", || {
-        has(&window.integrations_texts(), "No instructions · 1 fact")
-    });
+    until("the memory", || has(&window.integrations_texts(), "1 fact"));
     window
         .integrations_rows()
         .iter()
@@ -1795,7 +1911,7 @@ fn a_bots_person_sheet_changes_their_switches_and_herder_user() {
         "May bind channels to projects and change trash-can’s memory from chat",
         "herder user",
         "Role: Driver",
-        "Remove Alex",
+        "Remove…",
         "Done",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
@@ -1826,6 +1942,41 @@ fn a_bots_person_sheet_changes_their_switches_and_herder_user() {
         Some("p-alex")
     );
     assert!(has(&dialog_texts(&sheet), "Role: Custom"));
+
+    // Removing them asks first, naming the bot they are removed from, and only then removes.
+    sent.borrow_mut().clear();
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(sheet.upcast_ref(), &mut buttons);
+    buttons
+        .iter()
+        .find(|button| button.label().as_deref() == Some("Remove…"))
+        .expect("Remove…")
+        .emit_clicked();
+    settle(Duration::from_millis(50));
+    let ask = top_dialog(&window);
+    assert_eq!(ask.title(), "Remove this person?");
+    let texts = dialog_texts(&ask);
+    for wanted in [
+        "Alex",
+        "U04ALEX002",
+        "Can be undone",
+        "Remove from bot trash-can",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    assert!(sent.borrow().is_empty());
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(ask.upcast_ref(), &mut buttons);
+    buttons
+        .iter()
+        .find(|button| button.label().as_deref() == Some("Remove from bot trash-can"))
+        .expect("the confirm button")
+        .emit_clicked();
+    settle(Duration::from_millis(50));
+    assert!(sent.borrow().iter().any(|command| matches!(
+        command,
+        CommandBody::PutBot { bot } if !bot.allow.iter().any(|u| u.external_user_id == "U04ALEX002")
+    )));
 }
 
 #[gtk::test]
@@ -1839,13 +1990,12 @@ fn a_bots_instructions_and_memory_open_in_one_sheet() {
         &HostId::new("studio"),
         &herder_protocol::BotId::new("trash-can"),
     );
-    until("the memory", || {
-        has(&window.integrations_texts(), "No instructions · 1 fact")
-    });
+    until("the memory", || has(&window.integrations_texts(), "1 fact"));
+    assert!(has(&window.integrations_texts(), "None"));
     window
         .integrations_rows()
         .iter()
-        .find(|row| row.title() == "Instructions &amp; memory")
+        .find(|row| row.title() == "Memory")
         .expect("the knowledge row")
         .emit_activate();
     let sheet = top_dialog(&window);
@@ -1857,10 +2007,10 @@ fn a_bots_instructions_and_memory_open_in_one_sheet() {
         "Instructions & memory",
         "Instructions",
         "Markdown. Every new session the bot starts is told these first.",
-        "Memory · 1 of 40",
+        "Memory · 1",
         "Learned from Ada in #infra",
         "People can also tell the bot to remember or forget things in chat.",
-        "Clear memory…",
+        "Clear Memory…",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
@@ -1872,13 +2022,32 @@ fn a_bots_instructions_and_memory_open_in_one_sheet() {
         .expect("the add row");
     add.set_text("Releases go out on Tuesdays");
     add.emit_by_name::<()>("apply", &[]);
-    until("the new fact", || {
-        has(&dialog_texts(&sheet), "Memory · 2 of 40")
-    });
+    until("the new fact", || has(&dialog_texts(&sheet), "Memory · 2"));
     assert!(sent.borrow().iter().any(|command| matches!(
         command,
         CommandBody::SetBotFact { fact_id: None, text, .. } if text == "Releases go out on Tuesdays"
     )));
+
+    // Clearing the memory asks first and says nothing brings the facts back.
+    sent.borrow_mut().clear();
+    let mut buttons: Vec<gtk::Button> = Vec::new();
+    crate::window::find_all_for_test(sheet.upcast_ref(), &mut buttons);
+    buttons
+        .iter()
+        .find(|button| button.label().as_deref() == Some("Clear Memory…"))
+        .expect("Clear Memory…")
+        .emit_clicked();
+    settle(Duration::from_millis(50));
+    let ask = top_dialog(&window);
+    assert_eq!(ask.title(), "Delete this memory?");
+    let texts = dialog_texts(&ask);
+    for wanted in [
+        "This can’t be undone",
+        "herder keeps no copy. The bot knows these facts again only if someone tells it.",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    assert!(sent.borrow().is_empty());
 }
 
 #[gtk::test]
@@ -1888,7 +2057,7 @@ fn bots_list_the_bots_conversations_by_bot() {
     settle(Duration::from_millis(200));
     assert_eq!(window.list_title().0, "Bots");
     let texts = window.list_texts();
-    for wanted in ["TRASH-CAN", "Title of b1", "Kim · #general"] {
+    for wanted in ["trash-can", "Title of b1", "Kim · #general"] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
     let sidebar = window.sidebar_texts();
@@ -2088,64 +2257,66 @@ fn remote_access_reads_the_fleets_reach_and_changes_its_routes() {
     window.show_machines(&remote_fleet());
     window.pick_for_test(crate::lists::Section::Hub);
     window.root().present();
-    let summary = "Reachable from anywhere through the hub";
-    until("the remote access card", || {
-        has(&window.hub_texts(), summary)
+    until("the remote access row", || {
+        has(&window.hub_texts(), "Reachable from anywhere")
     });
     window
         .hub_rows()
         .into_iter()
-        .find(|row| row.title() == format!("Remote access, {summary}"))
-        .expect("the card")
+        .find(|row| row.title() == "Reachable from anywhere")
+        .expect("the row")
         .emit_activate();
     settle(Duration::from_millis(50));
 
-    // The summary, then the hub's facts and each machine's route, then the tabs.
+    // The reach in a sentence, each machine's route, then every way in with its state.
+    let summary = "Reachable from anywhere, through the hub, your WireGuard and Tailscale";
     let texts = window.hub_texts();
     for wanted in [
-        "Remote access",
         summary,
-        "All 4 connected · 4 routes · 12–61 ms",
+        "Machines",
+        "Through herder-hub-0 · 12 ms",
+        "Tailscale · 38 ms",
+        "Local network · 61 ms",
+        "Ways in",
         "Public address",
         "hub.example.com",
-        "Connected through it now",
-        "Sends cf-access-client-id, cf-access-client-secret",
-        "trash-can-01 and work-mbp",
-        "Public addresses and proxy headers are set on herder-hub-0’s page.",
-        "Open herder-hub-0",
-        "Your VPN",
+        "Tailscale",
+        "2 machines · 1 answering",
+        "VPN app",
+        "Your WireGuard",
+        "1 config · up now",
         "Hub WireGuard",
         "Cloudflare",
-        "Tailscale & others",
-        "WireGuard configs",
-        "1 config · up now",
-        "Home router",
-        "Import Another…",
-        "On, at home.example.net:51900 · this device uses it away from home",
-        "These carry herder by themselves once they reach your machines: nothing to set up here.",
-        "On 2 machines · 1 answers on it now",
-        "Every connection is end-to-end encrypted to the machine, whatever carries it. None of these is required: use any, or none.",
+        "Browser sign-in",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
-    // The hub's facts and the machines show once the summary is open.
-    let rows = window.hub_rows();
-    let machine_row = rows
+    // Nothing reaches the fleet only when nothing is set up, so no import leads the page.
+    assert!(!has(&texts, "Import WireGuard config…"));
+    // The working ways come first, and each opens on its facts, one at a time.
+    let ways: Vec<adw::ExpanderRow> = all_in(&window);
+    let ways: Vec<adw::ExpanderRow> = ways
+        .into_iter()
+        .filter(|row| row.has_css_class("way-in"))
+        .collect();
+    let names: Vec<String> = ways.iter().map(|row| row.title().to_string()).collect();
+    assert_eq!(names.first().map(String::as_str), Some("Public address"));
+    assert_eq!(names.last().map(String::as_str), Some("Browser sign-in"));
+    let public = &ways[0];
+    let tailscale = ways
         .iter()
-        .find(|row| row.title() == "work-mbp")
-        .expect("work-mbp's routes");
-    assert!(!machine_row.is_visible());
-    let summary_row = rows
-        .iter()
-        .find_map(|row| row.clone().downcast::<adw::ExpanderRow>().ok())
-        .expect("the summary");
-    summary_row.set_expanded(true);
-    assert!(machine_row.is_visible());
+        .find(|row| row.title() == "Tailscale")
+        .expect("Tailscale");
+    public.set_expanded(true);
+    tailscale.set_expanded(true);
+    assert!(!public.is_expanded());
     let texts = window.hub_texts();
     for wanted in [
-        "Through herder-hub-0 · 12 ms · pinned",
-        "Tailscale · 38 ms",
-        "Local network · 61 ms",
+        "Connected through it now",
+        "Sends cf-access-client-id, cf-access-client-secret",
+        "Open herder-hub-0",
+        "Home router",
+        "Import Another…",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
@@ -2156,7 +2327,7 @@ fn remote_access_reads_the_fleets_reach_and_changes_its_routes() {
         .iter()
         .find(|m| m.tooltip_text().as_deref() == Some("How this route is used"))
         .expect("a route's menu");
-    assert_eq!(menu.label().as_deref(), Some("Auto"));
+    assert_eq!(menu.label().as_deref(), Some("Automatic"));
     menu.activate_action("route.choice", Some(&"disabled".to_variant()))
         .expect("the choice");
     menu.activate_action("route.later", None).expect("later");
@@ -2180,12 +2351,7 @@ fn remote_access_reads_the_fleets_reach_and_changes_its_routes() {
     let views: Vec<gtk::TextView> = all_in(&window);
     let text = views.last().expect("the config's text");
     text.buffer().set_text("[Interface]");
-    let entries: Vec<adw::EntryRow> = all_in(&window);
-    entries
-        .iter()
-        .find(|e| e.title() == "Name, e.g. Home router")
-        .expect("the name")
-        .set_text("Office");
+    entry(&window.root(), "Name").set_text("Office");
     let buttons: Vec<gtk::Button> = all_in(&window);
     let save = buttons
         .iter()
@@ -2200,13 +2366,45 @@ fn remote_access_reads_the_fleets_reach_and_changes_its_routes() {
     assert_eq!(*calls.borrow(), ["import Office"]);
     calls.borrow_mut().clear();
 
-    // Turning the hub's WireGuard off keeps the rest of its settings.
+    // Turning the hub's WireGuard off asks first, naming the hub and what every machine
+    // loses, and needs the endpoint typed; then it keeps the rest of the hub's settings.
     let buttons: Vec<gtk::Button> = all_in(&window);
     buttons
         .iter()
-        .find(|b| b.label().as_deref() == Some("Turn Off"))
-        .expect("Turn Off")
+        .find(|b| b.label().as_deref() == Some("Turn off on hub…"))
+        .expect("Turn off on hub…")
         .emit_clicked();
+    settle(Duration::from_millis(50));
+    let texts = window.window_texts();
+    for wanted in [
+        "Turn off this Hub WireGuard?",
+        "Every machine on hub herder-hub-0",
+        "This can’t be undone",
+        "The hub’s WireGuard keys and every device’s pairing are deleted. Turned on again, it has \
+         new keys, and each device turns on Use on this device again.",
+        "Type home.example.net:51900 to confirm",
+    ] {
+        assert!(has(&texts, wanted), "{wanted} in {texts:?}");
+    }
+    let buttons: Vec<gtk::Button> = all_in(&window);
+    let confirm = buttons
+        .iter()
+        .find(|b| b.label().as_deref() == Some("Turn off on hub herder-hub-0"))
+        .expect("the confirmation")
+        .clone();
+    assert!(!confirm.is_sensitive());
+    let entries: Vec<adw::EntryRow> = all_in(&window);
+    entries
+        .iter()
+        .find(|e| e.title() == "Type home.example.net:51900 to confirm")
+        .expect("the confirmation's field")
+        .set_text("home.example.net:51900");
+    assert!(confirm.is_sensitive());
+    assert!(!sent.borrow().iter().any(|command| matches!(
+        command,
+        CommandBody::SetRemoteAccess { settings } if settings.wireguard.is_none()
+    )));
+    confirm.emit_clicked();
     settle(Duration::from_millis(50));
     assert!(sent.borrow().iter().any(|command| matches!(
         command,
@@ -2236,9 +2434,9 @@ fn proxy_headers_are_typed_as_name_value_lines() {
         "Proxy headers",
         "wss://hub.example.com",
         "Headers",
-        "Sends cf-access-client-id, cf-access-client-secret now. Saving replaces them.",
-        "Kept on this device only, never sent to the machine.",
-        "Remove",
+        "One per line, as Name: value. Sends cf-access-client-id, cf-access-client-secret now; \
+         saving replaces them. Kept on this device only, never sent to the machine.",
+        "Remove headers…",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
@@ -2373,7 +2571,7 @@ fn warns_of_replacing(view: &crate::session_view::SessionView) -> bool {
     crate::window::find_all_for_test(&view.request_card().expect("the card"), &mut boxes);
     boxes
         .iter()
-        .any(|b| b.has_css_class("warning") && b.get_visible())
+        .any(|b| b.has_css_class("replaces") && b.get_visible())
 }
 
 fn to_hub(sent: &[(HostId, CommandBody)]) -> Vec<CommandBody> {
@@ -2484,28 +2682,25 @@ fn allowing_a_store_secret_puts_the_machines_value_on_the_hub() {
     let (window, sent) = secret_asked(false);
     let view = window.session_view();
     until("the hub's name", || {
-        has(
-            &view.request_texts(),
-            "Store ~/Downloads/AuthKey_X.p8 (257 B) as ASC_PRIVATE_KEY in homelab on hub-0?",
-        )
+        has(&view.request_texts(), "Store ASC_PRIVATE_KEY on hub-0?")
     });
     let texts = view.request_texts();
     for wanted in [
         "△ approval",
         "store_secret",
         "App Store Connect API key",
+        "From",
+        "~/Downloads/AuthKey_X.p8 · 257 B",
         "Set",
-        "Fingerprint 1a2b3c4d · the file is deleted once the hub stored it",
+        "Deleted once stored",
+        "Fingerprint",
+        "1a2b3c4d",
         "Allow",
         "Deny",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
     view.pick_secret_set("personal");
-    assert!(has(
-        &view.request_texts(),
-        "Store ~/Downloads/AuthKey_X.p8 (257 B) as ASC_PRIVATE_KEY in personal on hub-0?"
-    ));
     view.click("Allow");
     until("the value is stored", || {
         sent.borrow()
@@ -2559,8 +2754,9 @@ fn the_queue_shows_over_the_composer_and_sends_merges_and_moves_its_messages() {
     let tray = window.session_view().queue_tray();
     let shown = tray.shown().expect("the tray");
     for wanted in [
-        "Queued · runs when this turn ends",
-        "Merge into one",
+        "Runs after this turn",
+        "3",
+        "Merge into One",
         "Then add a metrics endpoint",
         "2",
         // The agent that sent it, by its session's title.
@@ -2631,7 +2827,7 @@ fn spawned_children_are_one_card_with_their_states() {
     let (window, _) = open("chat");
     let texts = window.session_view().transcript_texts();
     for wanted in [
-        "Spawned 1 agent",
+        "Started 1 agent",
         "1 running",
         "Title of s-tests",
         "Running",
@@ -2648,9 +2844,9 @@ fn a_usage_limit_is_a_card_offering_a_retry_and_another_account_until_closed() {
     let texts = view.transcript_texts();
     for wanted in [
         "Claude usage limit reached on the Claude (work) account",
-        "It resets 5:20pm (Europe/Vilnius).",
+        "It resets 5:20pm (Europe/Vilnius). Or continue on Claude (personal) now.",
         "Retry",
-        "Continue on Claude (personal) account",
+        "Switch account",
         "Details",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
@@ -2662,7 +2858,7 @@ fn a_usage_limit_is_a_card_offering_a_retry_and_another_account_until_closed() {
             CommandBody::SendPrompt { text, .. } if text == "Good. Now document the endpoint in the README."
         ))
     });
-    view.click_in_transcript("Continue on Claude (personal) account");
+    view.click_in_transcript("Switch account");
     until("the switch", || {
         sent.borrow().iter().any(|c| {
             matches!(
@@ -2680,10 +2876,10 @@ fn the_inspector_lists_each_turns_moments_and_the_sessions_numbers() {
     let events = inspector.event_texts();
     for wanted in [
         "2 turns",
-        "TURN 2",
+        "Turn 2",
         "Good. Now document the endpoint in the README.",
         "Failed · usage limit reached · resets 5:20pm (Europe/Vilnius)",
-        "TURN 1",
+        "Turn 1",
         "Add a health endpoint and test it.",
     ] {
         assert!(has(&events, wanted), "{wanted} in {events:?}");
@@ -2734,16 +2930,21 @@ fn an_artifact_is_a_card_whose_viewer_steps_through_them_and_zooms() {
         "Inspector stats after the change",
         "PNG · 96 KB · Public link",
         "Test run",
-        "LOG · 170 B · Private",
+        "LOG · 170 B · No public link",
         "Open",
-        "Download",
-        "Copy link",
-        "Open in browser",
     ] {
         assert!(has(&texts, wanted), "{wanted} in {texts:?}");
     }
-    // The private log has no link to copy.
-    assert_eq!(texts.iter().filter(|t| *t == "Copy link").count(), 1);
+    // Open is each card's one button; the rest are in its menu, and the private log has no
+    // link to copy.
+    assert!(!has(&texts, "Download"), "Download in {texts:?}");
+    assert_eq!(
+        view.transcript_menus(),
+        [
+            vec!["Download", "Copy Link", "Open in Browser"],
+            vec!["Download", "Open in Browser"],
+        ]
+    );
     // Each is fetched once, the log's first lines shown on its card.
     until("the log's lines", || {
         has(&view.transcript_texts(), "test api::health ... ok")
@@ -2782,6 +2983,10 @@ fn an_artifact_is_a_card_whose_viewer_steps_through_them_and_zooms() {
     );
     assert_eq!(viewer.buttons(), (true, false, false));
     assert_eq!(fetched(), 2, "the viewer fetches none again");
+    // Save As is Shift+Ctrl+S, as GNOME has it; Ctrl+S is Save.
+    let keys = viewer.shortcut_keys();
+    assert!(keys.iter().any(|k| k == "<Shift><Control>s"), "{keys:?}");
+    assert!(!keys.iter().any(|k| k == "<Control>s"), "{keys:?}");
     viewer.dialog().close();
     settle(Duration::from_millis(100));
     assert!(view.viewer().is_none());
@@ -2878,7 +3083,8 @@ fn the_acts_for_banner_says_when_the_agents_act_for_someone_gone() {
     assert_eq!(
         view.acts_for_banner().as_deref(),
         Some(
-            "Agents here act as dev, who isn't on box anymore. Send a prompt and they act as you."
+            "These agents act for someone who is no longer on box. Send a prompt and they act for \
+             you."
         )
     );
     let window = acted_for(&["alice", "dev"]);

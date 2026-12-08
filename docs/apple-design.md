@@ -253,11 +253,11 @@ order, the page has:
     to the hub, and an owner turns it on from the machine's page.
   - With no hub, the section is **Machines**, and one line says what a hub would add, with
     **Add a hub…**.
-- **Remote access** (`RemoteAccessSection`, §4.4.1): one card that says in a line how this
-  fleet is reached from outside home, "Reachable from anywhere through the hub" when all is
-  well. It opens the Remote access page. Each hub has its own remote access: with several
-  hubs, a card per hub, its name leading ("draugelis-hub · Reached at home only…"), each
-  opening that hub's page (`HubsRemoteAccessSection`).
+- **Remote access** (`RemoteAccessSection`, §4.4.1): one row that says how this fleet is
+  reached from outside home, "Reachable from anywhere" over "Through the hub and Tailscale"
+  when all is well. It opens the Remote access page. With several hubs, a row per hub, its
+  name leading ("draugelis-hub · Reached only at home"), each opening that hub's page
+  (`HubsRemoteAccessSection`).
 - **Updates** (`UpdatesSection`), only while there are any: a quiet row each for a newer
   herder ("herder 0.21.0 is out", Update) and newer provider CLIs ("Claude and Codex have
   updates", Update All). An update never needs you, so it is not a card and not in the badge.
@@ -414,158 +414,104 @@ Kubernetes, Approve, Done and a hub to sign in to (`mac-add-machine-*.png`, `mac
 
 ### 4.4.1 Remote access (`FleetReach`, `RemoteAccessPage`, P26.18, P27.8, P28.9)
 
-How this fleet is reached from outside home, and how to set that up, in one calm place: the
-one place to pick and set up each route ([remote-access.md](remote-access.md)). herder is
-married to no vendor: every connection is end-to-end mutual TLS to the machine whatever carries
-it ([public-access.md](public-access.md)). The page says what each route this device could use
-is doing, from data it already has; sets up in a few taps the routes herder runs itself (an
-imported WireGuard config, herder's WireGuard on the hub, a Cloudflare tunnel or relay the hub
-runs); and gives short steps for the ones the owner runs. Nothing here is a problem to fix: a
-route not set up is a choice, never amber, never in Needs you, never in the badge.
+How this fleet is reached from outside home, and how to set that up, in one calm page: the one
+place to pick and set up each way in ([remote-access.md](remote-access.md)). herder is married
+to no vendor: every connection is end-to-end mutual TLS to the machine whatever carries it
+([public-access.md](public-access.md)). The page says what each way in this device could use is
+doing, from data it already has; sets up in a few taps the ones herder runs itself; and gives
+short steps for the ones the owner runs. A way in not set up is a choice: never amber, never in
+Needs you, never in the badge.
 
-**Routes** (`FleetReach.routes`), each with a state (`FleetReach.State`): **working** (green
-dot), **set up, not seen working from outside yet** (grey dashed ring), **set up, idle until
-needed** (grey dot: an imported WireGuard config no connection needs now), **not set up** (grey
-ring), and, only for an address that cannot work as typed, **won't work** (amber triangle).
+**States** (`FleetReach.State`), each a `RouteMark` beside the word that says it: **working**
+(green dot), **set up, not seen working from outside yet** (grey dashed ring), **idle** (grey
+dot: an imported WireGuard config no connection needs now), **not set up** (grey ring), and,
+only for something set up so it cannot work, **won't work** (amber triangle).
 
-| route | what it is read from | states |
+**Ways in** (`WayIn`), each with one name used everywhere (page, Hub tab, route names):
+
+| way in | read from | states |
 |---|---|---|
-| **Through the hub** | the hub's furthest-reaching address (`AddressScope.anywhere`, set once under Public addresses, P26.1), its front-door login (`Machine.addressHeaders` for that address, P26.2), and its check (`PublicCheck`, P26.3) | working while this device is connected through it, or once it was ("Worked from outside 2h ago"); won't work when the name resolves only to the LAN or to nothing; set up otherwise; not set up with no public address |
-| **Tailscale** | every machine's addresses in Tailscale's ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, `*.ts.net`), and whether its connection is over one now (`MachineRoute.tailscale`) | working while a machine answers on it, or once one did; set up when machines have Tailscale addresses but none answered on one yet; not set up with none |
-| **Another VPN on this device** (a router's WireGuard or OpenVPN server, through an app here) | a machine connected at a private IPv4 address (`MachineRoute.local`) that is on none of this device's own networks, while this device has a tunnel interface of its own with an IPv4 address outside Tailscale's range (`NetworkInterface`) | working while that holds, or once it did, naming the home subnets that answered; otherwise not set up |
+| **Public address** | the hub's furthest-reaching address (`AddressScope.anywhere`, set under Public addresses, P26.1): a port forward, a TCP proxy or the owner's own tunnel; its proxy headers (P26.2) and check (`PublicCheck`, P26.3) | working while this device is connected through it, or once it was; won't work when the name resolves only to the LAN or to nothing; set up otherwise; not set up with none |
+| **Tailscale** | every machine's addresses in Tailscale's ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, `*.ts.net`), and whether its connection is over one now | working while a machine answers on it, or once one did; set up when none answered yet; not set up with none |
+| **VPN app** (a router's WireGuard or OpenVPN server, through an app on this device) | a machine connected at a private IPv4 address on none of this device's networks, while this device has a tunnel interface outside Tailscale's range (`NetworkInterface`) | working while that holds, or once it did; otherwise "None seen" |
+| **Your WireGuard** (imported configs, P27.3) | `Client::wireguard_tunnels` | working while a connection runs through one; idle once one is imported; not set up |
+| **Hub WireGuard** (P27.4) | the hub's `get_remote_access` | working while this device's connection runs through it; set up when on and this device is enrolled; not set up otherwise |
+| **Cloudflare** (the hub's managed tunnel, P27.6, and relay, P27.5) | each `RouteStatus` | up is working, setting up is unseen, failed is won't work; the failed one first, else the better |
+| **Browser sign-in** (P28.7) | the hub's front door | working while signed in here; set up while it asks |
 
-herder's own options (`RemoteOptions`), read from this device's WireGuard configs
-(`Client::wireguard_tunnels`) and the hub's `get_remote_access`, asked when the hub connects and
-after each change:
+"Once it was" is this device's memory (`RemoteSightings`): when a way in last worked from
+outside, so at home the page still says the VPN app worked yesterday. Nothing is probed.
 
-| option | states |
-|---|---|
-| **Your VPN, in herder** (an imported WireGuard config, P27.3) | working while a connection runs through one; idle once one is imported; not set up |
-| **herder's WireGuard on the hub** (P27.4) | working while this device's connection runs through it; set up when the hub offers it and this device is enrolled; not set up when the hub has it off or this device is not enrolled |
-| **Cloudflare, set up by the hub** (the managed tunnel, P27.6, and the Durable Object relay, P27.5) | each from its `RouteStatus`: up is working, setting up is unseen, failed is **won't work** with Cloudflare's message; the card takes the failed one first, else the better |
+**Per hub.** Remote access is a hub's: `Page.remoteAccess` carries the hub, and `FleetReach`
+and `RemoteAccessReader` take it; with several hubs the page's title names it ("Remote access ·
+draugelis-hub"). Imported configs and Tailscale are this device's and show on every hub's page.
 
-They join the Hub tab's row only once set up, so a fleet that uses none of them reads as before.
+**On the Hub tab** (`RemoteAccessSection`): a `SectionHeader` **Remote access** over one
+`DataRow` (`RemoteAccessRow`): the overall `RouteMark`, `FleetReach.headline` ("Reachable from
+anywhere", "Not seen from outside yet", "Not reachable from outside", "Reached only at home"),
+and under it `FleetReach.detail`: what carries the fleet ("Through the hub and Tailscale"), or
+what is wrong. It opens the page. With several hubs (`HubsRemoteAccessSection`), a row per hub,
+its name leading. A hub's own page has the same row.
 
-"Once it was" is this device's memory (`RemoteSightings`, in its defaults): when a route last
-worked from outside, so at home the page still says the router's VPN worked yesterday, rather
-than "not set up". Nothing is probed: the page reads only connections the app made anyway.
+**The page** (`RemoteAccessView`, a `DetailPage`), top to bottom:
 
-**Per hub.** Remote access is a hub's: its public address, its WireGuard, its Cloudflare tunnel
-and relay. `Page.remoteAccess` carries the hub, and `FleetReach` and `RemoteAccessReader` take it.
-Each hub's page (the hub's row in Hub and machines) has the same card on its Overview, for its
-owners; with several hubs the page's title names it ("Remote access · draugelis-hub").
-Imported WireGuard configs and Tailscale are this device's and show on every hub's page alike.
+1. **The header**: the title and `FleetReach.summary` as its live status ("Reachable from
+   anywhere, through the hub and Tailscale"; "The hub's public address home.example.net
+   doesn't reach it from outside"; "Reached only at home"). Its one primary action,
+   **Import WireGuard config…**, shows only while nothing reaches the fleet from outside; it
+   opens Your WireGuard with its form.
+2. A warning `Callout` with **Try Again** when the hub could not say what it sets up (a hub too
+   old says "The hub's herder is too old for this. Update it from Hub › Updates.").
+3. **Machines** (`MachineRoutesList`): a `DisclosureRow` per machine, its route in use and round
+   trip ("Tailscale · 38 ms", "Offline", "· pinned to Home network"). Opened, its routes in the
+   order they are tried, numbered, each named by what carries it (Local network, Your
+   WireGuard, Tailscale, Internet, Hub WireGuard, Tunnel, Through ‹hub›, Cloudflare relay), its
+   address in monospace, an **In use** badge, and a small menu: **Automatic**, **Use Only
+   This** (pinned), **Don't Use** (drawn dimmed), Try Earlier and Try Later.
+4. **Ways in**: a `DisclosureRow` per way in, the one that won't work first, then those that
+   work, are set up, then not set up. Each says its state in a few words ("On 2 machines · 1
+   answering", "1 config · up now", "Failed", "Not set up", "Needs a hub"; while the hub is
+   asked "Checking…", offline "Hub offline"). One opens at a time. Opened: a sentence on what
+   it is (only while not set up), its facts (a `KeyValueList`) and controls, and **How to set it
+   up**, folded, with two or three numbered steps per option (not shown once it works):
+   - *Public address*: Address, Check, Proxy headers for a tunnel's address, and **Open ‹hub›**,
+     where addresses and headers are set. Steps: port forward, reverse proxy, your own
+     Cloudflare Tunnel.
+   - *Tailscale*: each machine with a Tailscale address ("Answers on it now", "Answered 3d
+     ago"). *VPN app*: its home subnets.
+   - *Your WireGuard* (`OwnVpnFacts`): a row per config, its status saying why when unused
+     ("Not used: work-mbp is connected through Tailscale", with **Try It Now**), its removal
+     in the row's menu; **Import WireGuard config…** opens Name and Config fields, **Choose
+     File…**, on iPhone **Scan QR Code…**, and **Import**; it fits a 320-point iPhone at large
+     text.
+   - *Hub WireGuard* (`HubWireGuardFacts`): **Use on this device**; to an owner, the router's
+     public name and port and the hub's UDP port (51900 by default) and **Turn On**; once on,
+     **Change…** and **Turn Off…**.
+   - *Cloudflare* (`CloudflareFacts`): Tunnel and Relay with their host or Cloudflare's
+     message; to an owner **Set Up…** (account ID, API token kept on the hub as the secret
+     `cloudflare/CLOUDFLARE_API_TOKEN`, never read back, tunnel hostname, Relay), then
+     **Change…** and **Remove…**.
+   - *Browser sign-in* (`FrontDoorFacts`): **Sign In…** while the login asks.
 
-**On the Hub tab** (`RemoteAccessSection`): one card under **Remote access**, after Hub and
-machines; with several hubs, one per hub, its name leading: a globe tile, green when any route works, then one line (`FleetReach.summary`) over
-each route's mark and short name (● Hub ● Tailscale ○ Router VPN), and a chevron:
+**Removals** each go through `DestructiveConfirmation`: a WireGuard config (from this device;
+its private key is deleted; machines it carried reconnect another way), Hub WireGuard (on the
+hub, for every device and machine that uses it; typed to confirm), Cloudflare (from the hub;
+it deletes its tunnel and relay; the token stays), a public address (from the machine; devices
+outside stop dialling it), and proxy headers (on this device).
 
-- "Reachable from anywhere through the hub" — the hub route works;
-- "Reachable over Tailscale", "Reachable over your router's VPN", "Reachable over herder's
-  WireGuard", "your VPN" or "the Cloudflare relay", those working joined ("A, B and C") — the hub
-  route does not, another does;
-- "The hub's public address hub.example.com doesn't reach it from outside" — won't work;
-- "The hub has a public address, not seen working from outside yet" — set up, unseen;
-- "Machines have Tailscale addresses, not seen answering on them yet";
-- "Reached at home only · set up access from anywhere" — nothing set up.
+The TUI's remote access screen (`w` in the fleet, `docs/tui-design.md` §2.6) sets up the same
+options.
 
-**The page** (`RemoteAccessPage`, a `DetailPage`, `Page.remoteAccess`, P28.9): a calm summary,
-then one tab per way in, then one quiet line: every connection is end-to-end encrypted to the
-machine whatever carries it, and none of these is required.
-
-**The summary**, a card: the globe tile, `FleetReach.summary` in a line, and under it every
-machine's route in one more (`MachineRoutes.line`): "All 4 connected · Tailscale · 38 ms",
-"3 of 4 connected · 3 routes · 12–61 ms" (route names while there are two or fewer), "No
-machine connected right now". A tap opens it in place:
-
-- the hub's **Public address** (`hub.example.com`, or "None, which is fine"), **Checked** (the
-  `PublicCheck` sentence, or "Worked from outside 2h ago"), **Proxy headers** for a tunnel
-  address ("Sends cf-access-client-id, cf-access-client-secret", or "None, which is fine": the
-  inner mutual TLS already authenticates), **Relays to** (`FleetHost.relay`, §5.9), and **Open
-  ‹hub›**, where public addresses and proxy headers are set;
-- **each machine** (`MachineRoutesList`, from `MachineRoutes`): a green dot while connected, its
-  name, and its route in use and round trip ("Tailscale · 38 ms", P26.15's `MachineRoute` and
-  `Machine::quality`), "Offline", and "· pinned" or "· pinned to Home network". A tap opens its
-  routes in place, in the order they are tried, numbered: each named by what carries it
-  (`route_kind`: Local network, Your VPN, Tailscale, Internet, Hub WireGuard, Tunnel, Through
-  ‹hub›, Cloudflare relay), its address in monospace, **In use** on the one in use, and a quiet
-  menu: **In the race** (Auto), **Only this route** (pinned), **Never** (disabled, drawn dimmed),
-  and Try Earlier / Try Later (`set_route`, `set_addresses`). Under them, one line: routes are
-  tried when a connection starts, after a drop or a network change, never moved mid-use (P27.2).
-
-**The tabs** (`RemoteTab`, `RemoteTabPicker`), a segmented control: **Your VPN**, **Hub
-WireGuard**, **Cloudflare**, **Tailscale & others** (on iPhone, where four share the width: Your
-VPN, Hub, Cloudflare, Others); where even those do not fit (a narrow phone at a large text
-size), a menu of the same four. The page opens on the first tab whose way in works, else the first set up, else Your
-VPN. Each tab holds one or more route cards (`RouteCard`): the route's tile, mark and state in
-words, one line, its facts and actions, and **How to set it up** (`SetupSteps`): two or three
-short numbered steps per option, commands in monospace, open while the route does not work yet
-(Tailscale's and the port forward's start closed: nothing to set up in herder).
-
-- **Your VPN** — *WireGuard configs* (`OwnVpnFacts`, P27.3): the line is "1 config · up now",
-  "2 configs · idle until herder needs one", or what importing one does. A row per imported
-  config: its mark (green while a connection runs through it, a grey dot while idle by
-  design, never a dashed "not seen yet" ring), its name, and its status, saying why when unused:
-  "Working · carries work-mbp" or "Working · up now"; "Not used: work-mbp is connected through
-  Tailscale" (connections stay on the route in use, so the config is never tried while that
-  route works), with **Try It Now**, which puts the machine's address through the config first
-  and reconnects it (`Fleet.connect(_:through:)`); "Not used: no machine has a home address
-  inside it"; "Idle · last used 2h ago" (this device's memory, `RemoteSightings` key `wg:<id>`)
-  or "Idle · comes up when herder needs it". Under it the endpoint and what it routes, in
-  monospace, truncated in the middle: its AllowedIPs, or "all addresses" for a router's
-  full-tunnel export (`0.0.0.0/0`), never as the headline. Then **Remove**. client-core does not
-  report a WireGuard handshake time, so none is shown. Then **Import a WireGuard Config…**: a name and
-  a config field (paste), **Choose File…** for a `.conf`, on iPhone **Scan QR Code…**, and
-  **Import** (`import_wireguard`), in one row where it fits, else the sources over Cancel and
-  Import, else one per line, so the form fits a 320-point iPhone at large text; one line says the private key stays on this device and only
-  herder's connections use it, so another VPN here stays on. Steps: add a client on your
-  WireGuard server (a UniFi gateway: Settings › VPN › VPN Server), import it here, and that's
-  all: the machines' home addresses (`FleetReach.homeSubnets`) answer through it.
-- **Hub WireGuard** — *herder's WireGuard on the hub* (`HubWireGuardFacts`, P27.4): while the
-  hub offers it, **Use on this device**, a switch (`set_hub_wireguard`). To an owner, the
-  router's public `host:port` and the hub's UDP port (51900 by default) and **Turn On**; once on,
-  **Change…** and **Turn Off** (`set_remote_access`). Steps: an owner turns it on, forward that
-  UDP port to the hub (a hub in Kubernetes has it on its Service), turn it on per device.
-- **Cloudflare** — *Relay and tunnel, set up by the hub* (`CloudflareFacts`, P27.5, P27.6): a row
-  each for the **Tunnel** and the **Relay** while set up, with its mark and host or Cloudflare's
-  message. To an owner, **Set Up…** opens the account ID, the API token (secure; kept on the hub
-  as the secret `cloudflare/CLOUDFLARE_API_TOKEN`, where `herder hub tunnel` puts it too, never
-  read back; left empty it keeps the one there), the tunnel's hostname (optional) and a
-  **Relay** switch, and **Set Up** (`put_secret`, then `set_remote_access`); once set up,
-  **Change…** and **Remove**. Steps: the token's scopes, Set Up, and, as a second option, a
-  Cloudflare Tunnel run by hand (`cloudflared`, then its address under Public addresses).
-  *Browser sign-in* (`FrontDoorFacts`, P28.7): working while this device is signed in to the
-  login in front of the hub's tunnel, set up while it asks; **Sign In…** or **Sign In Again…**
-  opens the login in a browser sheet that closes once the hub has the token (as on the
-  machine's page, §8.7). Steps: a Cloudflare Access self-hosted application with an Allow
-  policy.
-- **Tailscale & others** — one line: these carry herder by themselves once they reach your
-  machines. *Tailscale*: a row per machine with a Tailscale address ("Answers on it now",
-  "Answered 3d ago", "Has a Tailscale address"). *Another VPN on this device* (the router's VPN
-  as `FleetReach.router` detects it): **Home subnets** that answered, when it last worked; "None
-  seen yet" otherwise, no steps. *Port forward or proxy*: the hub's public address when it is not
-  a tunnel's (`FleetReach.directState`), with Port forward and Reverse proxy steps.
-
-The tabs for what the hub runs say "Needs a hub" with no hub, with one step to add one. A
-member sees each option's state and "An owner of the hub sets it up". A hub too old to answer
-says "The hub's herder is too old for this. Update it from Hub › Updates." in the card's line.
-Nothing is amber unless set up so it cannot work. The TUI's remote access screen (`w` in the
-fleet, `docs/tui-design.md` §2.6) sets up the same options, and ranks routes with `o`; browser
-sign-in to a front door is `s` on a tunnel route there.
-
-Screenshots (`RemoteAccessScreenshotTests`): `remote-access-hub-iphone.png` (the Hub tab's
-row, all well); `remote-access-<tab>-mac.png` and `remote-access-<tab>-iphone.png` for each tab
-(`your-vpn`, `hub-wireguard`, `cloudflare`, `others`) with all set up: a WireGuard config
-imported and up, the hub's WireGuard on, its Cloudflare tunnel up and relay failed, signed in
-to its front door, Tailscale on two machines, the router's VPN seen yesterday;
-`remote-access-summary-mac.png` and `-iphone.png` (the summary opened: the hub's public address
-and each machine's route, work-mbp pinned through the hub); `remote-access-none-iphone.png`
-(nothing set up, no hub); `remote-access-offers-hub-wireguard-iphone.png` and
-`remote-access-offers-cloudflare-iphone.png` (a hub this device owns, nothing of herder's set
-up: each offered); `remote-access-your-vpn-se.png` and `remote-access-import-se.png` (320 points
-at accessibility text size: a UniFi config with a long name and endpoint, unused while
-trash-can-01 stays on Tailscale, and the import form with a long config pasted; the test also
-checks each fits in 320 points). The Hub tab's row also shows in `hub-mac.png` and `hub-iphone.png`.
+Screenshots (`RemoteAccessScreenshotTests`, each in dark and `-light`): `remote-access-hub-iphone`
+and `-hub-none-iphone` (the Hub tab's row); `remote-access-mac` and `-iphone` (all set up, rows
+closed); `remote-access-<way>-mac` and `-iphone` with Cloudflare, Your WireGuard, Public address,
+Tailscale and Hub WireGuard opened; `remote-access-machine-iphone` (a machine's routes);
+`remote-access-none-iphone`, `-none-mac` and `-import-iphone` (nothing set up, and its import
+form); `remote-access-offers-hub-wireguard-iphone` and `-offers-cloudflare-iphone` (an owner,
+nothing set up); `remote-access-problem-iphone`; `remote-access-your-wireguard-se` and
+`-import-se` (320 points at accessibility text size, checked to fit);
+`remote-access-public-addresses`; `remote-access-remove-config` and
+`-turn-off-wireguard` (the confirmations).
 
 ### 4.4.2 Providers (`ProvidersView`, `ProvidersPage`, P26.26)
 
@@ -765,8 +711,8 @@ The new path:
 2. **Machine.** "Install herder on a machine": the command to run, ready to copy, and where
    herder runs as rows: Linux or Mac (the install script and `herder service install`),
    Kubernetes or Docker (`herder claim` in the container), It already runs herder (`herder
-   claim`). The iPhone scans the QR code it prints (**Scan the Code**, or **Paste a Link
-   Instead**); the Mac pastes the `herder://own` link (**Paste the Link**). A terminal's
+   claim`). The iPhone scans the QR code it prints (**Scan the code**, or **Paste a link
+   instead**); the Mac pastes the `herder://own` link (**Paste the link**). A terminal's
    `herder://login` link is refused with why; another device's `herder://fleet` code signs in
    to its machines instead (`JoinFleetSheet`). There is no "This Mac" choice: the app cannot
    install the daemon on the Mac it runs on yet.
@@ -777,12 +723,12 @@ The new path:
    (`Fleet.approve(_:with:newPasskey:)`, as `ApproveSheet`'s new-passkey path): one Face ID or
    Touch ID. Closing the prompt stays to try again; a refusal shows the machine's reason.
 4. **Done.** "trash-can-01 is yours", where the passkey is kept, then one forward button,
-   **Start a Session** (New Session), with Add another machine, Use herder on your Mac/iPhone
+   **Start a session** (New Session), with Add another machine, Use herder on your Mac/iPhone
    (Add a device) and Invite a teammate as rows.
 
 On the iPhone, Back is a chevron at the top and the buttons dock at the bottom: the forward one
-a 52 pt `Theme.action` capsule. On the Mac the step sits in a 520 pt column with Back bottom
-left and the forward button, filled `Theme.action`, bottom right. A machine added another way
+a 52 pt `Theme.accent` capsule. On the Mac the step sits in a 520 pt column with Back bottom
+left and the forward button, filled `Theme.accent`, bottom right. A machine added another way
 (an opened link, another device's code) ends Welcome, unless the new path is approving or done;
 forgetting the last machine brings it back. `WelcomeScreenshotTests` draws every step on the Mac
 and an iPhone (`welcome-<step>-<mac|iphone>.png`).
@@ -1111,73 +1057,20 @@ phone), `mac-new-session.png`, `ios-new-session.png`, `mac-machine-settings.png`
 
 ## 8. Design tokens (`Design/`)
 
-### 8.1 Colour (`Theme`)
+### 8.1–8.3 Tokens and components
 
-| token | dark | use |
-|---|---|---|
-| `background` | `#0A0A0A` | window, transcript |
-| `surface` | `#141414` | sidebar, cards, composer, sheets |
-| `raised` | `#1A1A1A` | chips, code blocks, secondary buttons, selection |
-| `stroke` | `#252525` | dividers, card borders |
-| `text` / `secondary` / `tertiary` | `#F7F7F7` / `#D1D1D1` / `#939393` | three text levels |
-| `primaryFill` / `primaryStroke` | `#26262B` / `#3D3D44` | the primary button: dark raised fill, lighter border |
-| `bubble` / `onBubble` | `#1A1A1A` / `#F7F7F7` | user messages, header buttons |
-| `accent` | `#E69F00` | needs you: approvals, questions (TUI `attention`), and nothing else |
-| `running` | `#5382EE` | running (TUI `warning`) |
-| `waiting` / `idle` | `#999999` / `#666666` | waiting for capacity / idle |
-| `failure` | `#D55E00` | error, closed PR, offline host |
-| `success` | `#009E73` | passing CI, open PR, done |
-| `merged` | `#CC79A7` | merged PR |
-| `child` | `#9D8CF0` | child sessions: banner, header edge, composer edge |
-
-Accent, failure, success and merged are the Okabe–Ito colours, distinguishable with colour
-blindness. No view uses a literal colour; new colours are added to `Theme` first.
-
-### 8.2 Type, shape, spacing
-
-- Type is the system font at Dynamic Type text styles (`.body`, `.subheadline`, `.footnote`,
-  `.caption`); monospace for code, branches and commands (`Theme.mono`, `Theme.monoSmall`).
-  Fixed point sizes only for glyphs and the draft's 30 pt question.
-- Corners: `Theme.corner` (10 pt) for cards and fields, 8–9 pt for buttons, 18 pt bubbles,
-  22 pt composer, capsules for chips and badges.
-- Spacing: one layout grid in `Theme` (P16.3). A page's header and content start
-  `Theme.margin` from its edges: 24 pt on the Mac, 16 pt on iOS, 16 pt in the 380 pt list
-  pane (`Theme.paneMargin`, which `ListAndSession` sets as the `pageMargin` in use). Page
-  content runs from the leading edge under the title (`pageColumn()`), at most 920 pt wide;
-  the page header is 52 pt high, the sidebar's top bar's height; a section heading's line is
-  32 pt; rows are 44 pt with one line and 52 pt with two (iOS rows grow from them); cells sit
-  `Theme.cellPadding` (14 pt) from their column's edge. 22 pt between groups; content columns
-  760 pt (transcript, Board) and 784 pt (composer).
-- The page header fits its pane: below 480 pt its actions are icons with their titles in
-  tooltips, and a status that does not fit beside the title takes the line under it, never
-  cut. Section headings (TODAY, ACCOUNTS) sit on the rows' content edge, never a full-width
-  band. The sidebar's icons share one column and its headings start where the labels do.
-
-### 8.3 Components
-
-| component | file | rule |
-|---|---|---|
-| `StatusGlyph` | `Design/StatusGlyph.swift` | the state set: running (pulsing blue dot), needs you (accent `!`), waiting (dashed ring), idle (ring), error (`✕`), archived (box), moved (`→`); same order and meaning as the TUI's §3.2 |
-| `PRBadge` | `Design/StatusGlyph.swift` | number coloured by PR state, CI mark, `!` for conflicts or changes requested |
-| `UsageBar` | `Design/StatusGlyph.swift` | neutral under 70%, accent from 70%, failure from 90%, as the TUI |
-| `SessionRow` | `Design/SessionRow.swift` | the one session row (§4.7) |
-| `RequestCard`, `ActionButton` | `Design/RequestCard.swift` | approvals and questions; 48 pt buttons |
-| `PageHeader`, `SignalStrip`, `SettingsList`, `SortableTable`, `RelativeTime` | `Design/` | the design system (§8.4) |
-| `SheetScaffold`, `Field`, `InputBox`, `ChoiceChips`, `DetailRow` | `Design/Sheet.swift` | every sheet and form |
-| `Card`, `Chip`, `SectionHeading` | `Design/Theme.swift` | surfaces and headings |
-| `ProjectIcon`, `ProviderLogo` | `Design/` | a project's tile; a provider's mark |
-| `Pane`, `PaneButton`, `IconButton`, `Sidebar` | `DesktopShell.swift` | the regular-width frame; `PaneButton(prominent:)` is a page's main action |
-| `HeaderButton`, `HeaderLabel`, `headerControl`, `HeaderMenuStyle`, `titleLine` | `Design/HeaderButton.swift` | every page, pane and session header's controls (§8.4) |
-| `SessionColumn` | `SessionView.swift` | the column the header, banner, transcript and composer share |
-| `FlowProgress` | `Design/FlowProgress.swift` | a guided flow's steps (Add a machine): numbered circles on the Mac, bars on the iPhone |
+The design system (DS.1) is specified in
+[`apple/HerderKit/DESIGN.md`](../apple/HerderKit/DESIGN.md): principles, colour roles for
+light and dark, the type, spacing, radius, height and motion scales, every component with its
+do and don't, and the checklist for moving a screen onto it. `DesignGallery` draws them all;
+`DesignGalleryScreenshotTests` renders it light and dark at a Mac's and an iPhone's width.
+`StatusGlyph`, `PRBadge`, `UsageBar`, `SessionRow`, `RequestCard`, `ProjectIcon`,
+`ProviderLogo`, `FlowProgress` and `SessionColumn` keep their rules below and in their files.
 
 ### 8.4 Design system (P14.2)
 
 The rules every screen follows from P14 on, and the component that carries each. A screen todo
-adopts them; nothing new is drawn by hand where a component exists. HerderKit's
-`DesignSystemScreenshotTests` draws them all on one sheet
-([`screenshots/p14-2/design-system.png`](screenshots/p14-2/design-system.png)); each has an
-Xcode preview in its file.
+adopts them; nothing new is drawn by hand where a component exists. `DesignGallery` draws them all (DESIGN.md).
 
 - **The header says what is true now** (`PageHeader`, which `Pane` draws). A title at the page
   size, a live status sentence built from the page's state ("9 open · 3 working"), then the
@@ -1208,8 +1101,8 @@ Xcode preview in its file.
   `SwitchRow` per switch with a sentence that says what it does, the destructive action bottom
   left and Done, in the action colour, bottom right. Its changes apply at once, as on the page.
   A group that grows ends in an `AddRow` ("+ Add person…"). Switches are the settings switch
-  (`.toggleStyle(.settings)`): `Theme.switchOn` green on, a clearly dark `Theme.switchOff`
-  track off. `Theme.action` blue is for primary sheet buttons, add rows and editable values;
+  (`.toggleStyle(.settings)`): `Theme.success` green on, a clearly dark `Theme.switchOff`
+  track off. `Theme.accent` blue is for primary sheet buttons, add rows and editable values;
   `Theme.danger` red for what removes or forgets, on its own page only; an `Avatar`'s fill
   comes from `Theme.avatars`, picked by FNV-1a of the person's id so it never changes.
 - **Collections are tables** (`SortableTable`). Anything over about four items of one kind.
@@ -1222,12 +1115,10 @@ Xcode preview in its file.
 - **Type scale** (`Theme.page`, `.title`, `.body`, `.meta`): 20 page · 14 section and row
   title · 13 body · 11.5 meta (times, counts, hints) on the Mac; on iOS the nearest Dynamic
   Type styles (title 2, headline, subheadline, footnote).
-- **One primary button style, never white** (`View.primaryFill(in:on:)`). The dark raised fill
-  (`Theme.primaryFill`) with a lighter border (`Theme.primaryStroke`) and semibold
-  `Theme.text`. `ActionButton(.primary)`, `PillButton(prominent:)`, `PaneButton(prominent:)`, the
-  send button, selected choice chips and selected header buttons all draw it. A page has one
-  primary action; the rest are `Theme.raised` secondary buttons.
-- **Amber means needs you** (`Theme.accent`), and nothing else uses it.
+- **One primary button style** (`HerderButtonStyle.primary`): the accent fill with white
+  text. A page has one primary action; the rest are `.secondary`, `.ghost` or in a `MoreMenu`.
+- **Amber means needs you** (`Theme.attention`), and warnings; blue (`Theme.accent`) means
+  clickable or selected.
 - **Every problem carries its fix.** Anything warning- or error-coloured has its action
   button beside it.
 
