@@ -163,15 +163,22 @@ fn artifact_response(
             response = response.header(CONTENT_TYPE, "text/html; charset=utf-8")
                 .header(CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
             let title = escape(&content.title);
+            let mark = include_str!("../../../../site/favicon.svg");
             let mut list = String::new();
             for (index, record) in versions.iter().enumerate() {
                 let number = versions.len() - index;
                 let id_version = escape(record.version.version_id.as_str());
+                let selected = if record.version.version_id.as_str() == exact {
+                    " aria-current='page'"
+                } else {
+                    ""
+                };
                 list.push_str(&format!(
-                    "<li><a href='/a/{id}/v/{id_version}'>Version {number}</a></li>"
+                    "<li><a href='/a/{id}/v/{id_version}'{selected}>Version {number}</a></li>"
                 ));
             }
-            let panel = if html && view != "view=code" {
+            let is_preview = html && view != "view=code";
+            let panel = if is_preview {
                 format!(
                     "<iframe title='Artifact preview' sandbox='allow-scripts' src='{exact_url}?view=preview'></iframe>"
                 )
@@ -181,21 +188,74 @@ fn artifact_response(
                     escape(&String::from_utf8_lossy(&content.file.data.0))
                 )
             };
+            let tabs = if html {
+                let (preview_current, code_current) = if is_preview {
+                    (" aria-current='page'", "")
+                } else {
+                    ("", " aria-current='page'")
+                };
+                format!(
+                    "<nav class='views' aria-label='Artifact view'><a href='{exact_url}'{preview_current}>Preview</a><a href='{exact_url}?view=code'{code_current}>Code</a></nav>"
+                )
+            } else {
+                "<nav class='views' aria-label='Artifact view'><span aria-current='page'>Code</span></nav>".to_owned()
+            };
             format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · herder</title>
 <style>
-:root{{color-scheme:light dark;font:15px system-ui}} *{{box-sizing:border-box}}
-body{{margin:0;display:grid;grid-template-rows:auto 1fr;height:100dvh;background:Canvas;color:CanvasText}}
-header{{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:12px 18px;border-bottom:1px solid GrayText}}
-h1{{margin:0;font-size:1rem;overflow-wrap:anywhere;flex:1 1 11rem}} nav{{display:flex;gap:16px;flex-wrap:wrap}}
-a{{color:LinkText}} iframe{{width:100%;height:100%;border:0;background:white}}
-main{{min-height:0}} pre{{height:100%;margin:0;padding:16px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}}
-details{{position:relative}} ul{{position:absolute;right:0;min-width:9rem;z-index:1;background:Canvas;border:1px solid GrayText;padding:12px 24px;margin-top:8px}}
-</style></head><body><header><h1>{title}</h1>
-<nav aria-label="Artifact"><a href='{exact_url}'>Preview</a>
-<a href='{exact_url}?view=code'>Code</a><a href='{exact_url}?view=download'>Download</a>
-<details><summary>Versions</summary><ul><li><a href='/a/{id}'>Latest</a></li>{list}</ul></details></nav>
+/* Surface and control colors follow HerderKit's Theme.swift. */
+:root{{
+  color-scheme:light;
+  --canvas:#f2f2f7;--pane:#e8e8ed;--card:#fff;--raised:#e5e5ea;
+  --stroke:#e5e5ea;--stroke-strong:#d4d4d4;--text:#1d1d1f;--secondary:#6e6e73;
+  --accent:#007aff;--accent-subtle:#e8f1fe;
+  font:15px/1.45 system-ui,sans-serif;
+}}
+@media(prefers-color-scheme:dark) {{
+  :root{{
+    color-scheme:dark;
+    --canvas:#161616;--pane:#1c1c1c;--card:#262626;--raised:#3a3a3a;
+    --stroke:#363636;--stroke-strong:#474747;--text:#ececec;--secondary:#9a9a9a;
+    --accent:#0a84ff;--accent-subtle:#1b2a3d;
+  }}
+}}
+*{{box-sizing:border-box}}
+body{{margin:0;display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;background:var(--canvas);color:var(--text)}}
+header{{display:flex;align-items:center;gap:14px;min-height:44px;padding:0 12px;border-bottom:1px solid var(--stroke);background:var(--pane)}}
+.identity{{display:flex;align-items:center;gap:10px;min-width:0}}
+.mark{{display:flex;flex:none;width:24px;height:24px;overflow:hidden;border-radius:4px}}
+.mark svg{{display:block;width:100%;height:100%}}
+h1{{font-size:13px;font-weight:600;line-height:1.35;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.views,.actions{{display:flex;align-items:center;flex:none}}
+.views{{border-left:1px solid var(--stroke-strong);padding-left:6px}}
+.actions{{margin-left:auto}}
+a,summary,.views span{{display:flex;align-items:center;justify-content:center;min-height:42px;padding:0 9px;font-size:13px;color:var(--text);text-decoration:none;white-space:nowrap}}
+.views a{{color:var(--secondary)}}
+.views [aria-current=page]{{color:var(--text);font-weight:600;box-shadow:inset 0 -2px var(--accent)}}
+a:hover:not([aria-current=page]),summary:hover{{background:var(--raised)}}
+:focus-visible{{outline:2px solid var(--accent);outline-offset:-2px}}
+details{{position:relative}} summary{{cursor:pointer;gap:8px;list-style:none}} summary::-webkit-details-marker{{display:none}}
+summary::after{{content:'';width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg);margin-top:-3px}}
+ul{{position:absolute;right:0;top:calc(100% + 1px);z-index:1;min-width:152px;max-height:50vh;overflow:auto;background:var(--card);border:1px solid var(--stroke-strong);border-radius:4px;padding:3px;margin:0;list-style:none}}
+ul a{{justify-content:flex-start}}
+ul [aria-current=page]{{background:var(--accent-subtle)}}
+main{{min-width:0;min-height:0;overflow:hidden;background:var(--card)}}
+iframe{{display:block;width:100%;height:100%;border:0;background:white}}
+pre{{height:100%;margin:0;padding:16px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace}}
+@media(max-width:600px) {{
+  header{{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;padding:0 8px}}
+  .identity{{grid-column:1/-1;min-height:36px;padding:0 4px;border-bottom:1px solid var(--stroke)}}
+  .views{{border-left:0;padding-left:0}}
+  a,summary,.views span{{min-height:44px;padding:0 8px}}
+  pre{{padding:14px}}
+}}
+</style></head><body><header>
+<div class="identity"><span class="mark" role="img" aria-label="herder">{mark}</span><h1>{title}</h1></div>
+{tabs}
+<nav class="actions" aria-label="Artifact actions">
+<details><summary>Versions</summary><ul><li><a href='/a/{id}'>Latest</a></li>{list}</ul></details>
+<a href='{exact_url}?view=download'>Download</a></nav>
 </header><main>{panel}</main></body></html>"#).into_bytes()
         }
     };
