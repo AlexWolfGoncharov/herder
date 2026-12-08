@@ -2076,6 +2076,12 @@ impl SessionView {
         self.attach(images::load(data));
     }
 
+    /// The composer buffer, for checking selection and undo isolation.
+    #[cfg(test)]
+    pub fn prompt_buffer(&self) -> gtk::TextBuffer {
+        self.composer.text.buffer()
+    }
+
     /// Attaches the image file at `path`, as the file picker does.
     #[cfg(test)]
     pub fn attach_file(&self, path: &std::path::Path) {
@@ -2460,11 +2466,6 @@ impl SessionView {
     pub fn append_prompt(&self, text: &str) {
         let buffer = self.composer.text.buffer();
         buffer.insert(&mut buffer.end_iter(), text);
-    }
-
-    #[cfg(test)]
-    pub fn prompt_buffer(&self) -> gtk::TextBuffer {
-        self.composer.text.buffer()
     }
 
     /// The prompt as typed.
