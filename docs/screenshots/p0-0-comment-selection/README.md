@@ -1,15 +1,17 @@
 # Selected-passage comments
 
-The seven `passage-comments-*` captures are historical fixtures from PR #846 at
-`e7dff78dad4c34ef15d812d23457ad8e8555901a`. They have not been recaptured on
-the current main baseline; they illustrate the feature, not the separately reviewed
-Mac session layout change.
+The eight Apple captures were regenerated on 2026-12-08 from the reconstructed
+feature (`2f170cc1`) over main `f7cacd3e`, using the isolated native test cache.
+They use main's unbounded composer layout, without the separately reviewed session
+layout change. All are macOS view captures with synthetic data, not iPhone captures.
 
-The `passage-after-return-{end,earlier}.png` captures were generated on 2026-12-08
-from the reconstructed feature (`2f170cc1`) over main `f7cacd3e`, using
-`PassageSelectionTests` with synthetic session data at 680 × 900 points. They show
-Enter adding a comment while following the end or reading earlier, using main's
-unbounded composer layout. These are macOS view captures, not iPhone captures.
+The `passage-after-return-{end,earlier}.png` captures use `PassageSelectionTests`
+at 680 × 900 points. They show Enter adding a comment while following the end or
+reading earlier. The other six Apple images use `PassageCommentScreenshotTests`.
+
+The GTK capture remains a historical fixture from PR #846 at
+`e7dff78dad4c34ef15d812d23457ad8e8555901a`; Linux recapture and feature-only
+validation are pending the coordinated Linux test run.
 
 - `passage-comments-{390,680}-{light,dark}.png`: the shared Apple views rendered by
   `PassageCommentScreenshotTests` on macOS at narrow and desktop widths. These are view
