@@ -2115,12 +2115,6 @@ impl SessionView {
         self.attach(images::load(data));
     }
 
-    /// Starts a controlled image load so tests can finish it after switching sessions.
-    #[cfg(test)]
-    pub fn attach_pending_image(&self, data: impl Future<Output = Vec<u8>> + 'static) {
-        self.attach(async move { images::load(data.await).await });
-    }
-
     /// The composer buffer, for checking selection and undo isolation.
     #[cfg(test)]
     pub fn prompt_buffer(&self) -> gtk::TextBuffer {
@@ -2131,6 +2125,12 @@ impl SessionView {
     #[cfg(test)]
     pub fn attach_file(&self, path: &std::path::Path) {
         self.attach_files(vec![gio::File::for_path(path)]);
+    }
+
+    /// Starts a controlled image load so tests can finish it after switching sessions.
+    #[cfg(test)]
+    pub fn attach_pending_image(&self, data: impl Future<Output = Vec<u8>> + 'static) {
+        self.attach(async move { images::load(data.await).await });
     }
 
     /// The images the next prompt carries, as their media types.
