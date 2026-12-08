@@ -42,6 +42,8 @@ use crate::backup::{self, Known};
 use crate::machines::{self, MachinePanel, PanelEdit};
 use crate::mouse::{Click, Hits, List as Rows, Wheel};
 use crate::palette::search_line;
+use crate::removal::Removal;
+use crate::ui::Tone;
 use crate::ui::dialog::{Dialog, Size};
 use crate::ui::hints::Hint;
 use crate::ui::input::{Choice, Field as TextField};
@@ -135,9 +137,17 @@ fn list(frame: &mut Frame, area: Rect, app: &App, panel: &MachinePanel, hits: &m
         Some(PanelEdit::Forget) => {
             if let Some(heading) = details.first_mut() {
                 let name = selected.map_or("", |at| app.machines[at].name.as_str());
+                let removal = Removal::forget_machine(name);
                 *heading = Line::styled(
-                    format!("Forget {name} on this device? y forgets, n keeps it."),
-                    Style::new().fg(ui.theme.warning),
+                    format!("{} y forgets, n keeps it.", removal.question),
+                    ui.tone(Tone::Warning),
+                );
+                details.insert(
+                    1,
+                    Line::styled(
+                        format!("{} {}", removal.scope, removal.consequence),
+                        ui.muted(),
+                    ),
                 );
             }
         }
@@ -270,7 +280,7 @@ fn percent(volume: &HubVolume) -> String {
 /// The warning colour once the hub's disk is nearly full, else muted.
 fn disk_style(ui: Ui, volume: &HubVolume) -> Style {
     if volume.nearly_full() {
-        Style::new().fg(ui.theme.warning)
+        ui.tone(Tone::Warning)
     } else {
         ui.muted()
     }
@@ -289,7 +299,7 @@ fn hub_facts(ui: Ui, panel: &MachinePanel, machine: &Machine, width: usize) -> V
             );
             let style = if volume.nearly_full() {
                 disk.push_str(&format!("{}nearly full", ui.glyphs.separator));
-                Style::new().fg(ui.theme.warning)
+                ui.tone(Tone::Warning)
             } else {
                 ui.text()
             };
@@ -495,13 +505,13 @@ fn routes(ui: Ui, app: &App, machine: &Machine, at: usize) -> Vec<Line<'static>>
             spans.push(Span::styled(format!("  {word}"), style));
         }
         if in_use == Some(address.as_str()) {
-            spans.push(Span::styled("  in use", Style::new().fg(ui.theme.success)));
+            spans.push(Span::styled("  in use", ui.tone(Tone::Success)));
         }
         if let Some(door) = machines::front_door(machine, address) {
             let style = if door == "signed in" {
                 ui.muted()
             } else {
-                Style::new().fg(ui.theme.warning)
+                ui.tone(Tone::Warning)
             };
             spans.push(Span::styled(format!("  {door}"), style));
         }
@@ -535,7 +545,7 @@ fn details(
             _ => None,
         };
         let style = match known {
-            Known::Unlinked => Style::new().fg(ui.theme.warning),
+            Known::Unlinked => ui.tone(Tone::Warning),
             Known::Asking | Known::Unknown(_) => ui.muted(),
             Known::Hub | Known::Linked(_) => ui.text(),
         };

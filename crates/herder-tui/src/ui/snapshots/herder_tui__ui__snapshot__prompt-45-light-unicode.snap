@@ -1,6 +1,5 @@
 ---
 source: crates/herder-tui/src/ui/snapshot.rs
-assertion_line: 53
 expression: dump(&buffer)
 ---
 |╭───────────────────────────────────────────╮|
@@ -17,38 +16,38 @@ expression: dump(&buffer)
 |│ h2 under Reference                        │|
 |╰───────────────────────────────────────────╯|
 
- 0   0..45  fg=#2f5bb7 bg=#ffffff
- 1   0..1   fg=#2f5bb7 bg=#ffffff
- 1   1..2   fg=#1c1c1c bg=#ffffff
- 1   2..3   fg=#1c1c1c bg=#ffffff REVERSED
- 1   3..44  fg=#1c1c1c bg=#ffffff
- 1  44..45  fg=#2f5bb7 bg=#ffffff
- 2   0..1   fg=#2f5bb7 bg=#ffffff
- 2   1..44  fg=#1c1c1c bg=#ffffff
- 2  44..45  fg=#2f5bb7 bg=#ffffff
- 3   0..18  fg=#2f5bb7 bg=#ffffff
- 3  18..29  fg=#1c1c1c bg=#ffffff
- 3  29..42  fg=#6b6f7a bg=#ffffff
- 3  42..45  fg=#2f5bb7 bg=#ffffff
- 4   0..45  fg=#1c1c1c bg=#ffffff
- 5   0..45  fg=#c6cad3 bg=#ffffff
- 6   0..1   fg=#c6cad3 bg=#ffffff
- 6   1..2   fg=#1c1c1c bg=#ffffff
- 6   2..43  fg=#6b6f7a bg=#ffffff
- 6  43..44  fg=#1c1c1c bg=#ffffff
- 6  44..45  fg=#c6cad3 bg=#ffffff
- 7   0..1   fg=#c6cad3 bg=#ffffff
- 7   1..44  fg=#1c1c1c bg=#ffffff
- 7  44..45  fg=#c6cad3 bg=#ffffff
- 8   0..18  fg=#c6cad3 bg=#ffffff
- 8  18..29  fg=#1c1c1c bg=#ffffff
- 8  29..42  fg=#6b6f7a bg=#ffffff
- 8  42..45  fg=#c6cad3 bg=#ffffff
- 9   0..45  fg=#1c1c1c bg=#ffffff
-10   0..45  fg=#b0307f bg=#ffffff
-11   0..1   fg=#b0307f bg=#ffffff
-11   1..2   fg=#1c1c1c bg=#ffffff
-11   2..3   fg=#1c1c1c bg=#ffffff REVERSED
-11   3..44  fg=#1c1c1c bg=#ffffff
-11  44..45  fg=#b0307f bg=#ffffff
-12   0..45  fg=#b0307f bg=#ffffff
+ 0   0..45  fg=#007aff bg=#ffffff
+ 1   0..1   fg=#007aff bg=#ffffff
+ 1   1..2   fg=#1d1d1f bg=#ffffff
+ 1   2..3   fg=#1d1d1f bg=#ffffff REVERSED
+ 1   3..44  fg=#1d1d1f bg=#ffffff
+ 1  44..45  fg=#007aff bg=#ffffff
+ 2   0..1   fg=#007aff bg=#ffffff
+ 2   1..44  fg=#1d1d1f bg=#ffffff
+ 2  44..45  fg=#007aff bg=#ffffff
+ 3   0..18  fg=#007aff bg=#ffffff
+ 3  18..29  fg=#1d1d1f bg=#ffffff
+ 3  29..42  fg=#7a7a7e bg=#ffffff
+ 3  42..45  fg=#007aff bg=#ffffff
+ 4   0..45  fg=#1d1d1f bg=#ffffff
+ 5   0..45  fg=#d4d4d4 bg=#ffffff
+ 6   0..1   fg=#d4d4d4 bg=#ffffff
+ 6   1..2   fg=#1d1d1f bg=#ffffff
+ 6   2..43  fg=#7a7a7e bg=#ffffff
+ 6  43..44  fg=#1d1d1f bg=#ffffff
+ 6  44..45  fg=#d4d4d4 bg=#ffffff
+ 7   0..1   fg=#d4d4d4 bg=#ffffff
+ 7   1..44  fg=#1d1d1f bg=#ffffff
+ 7  44..45  fg=#d4d4d4 bg=#ffffff
+ 8   0..18  fg=#d4d4d4 bg=#ffffff
+ 8  18..29  fg=#1d1d1f bg=#ffffff
+ 8  29..42  fg=#7a7a7e bg=#ffffff
+ 8  42..45  fg=#d4d4d4 bg=#ffffff
+ 9   0..45  fg=#1d1d1f bg=#ffffff
+10   0..45  fg=#b35c00 bg=#ffffff
+11   0..1   fg=#b35c00 bg=#ffffff
+11   1..2   fg=#1d1d1f bg=#ffffff
+11   2..3   fg=#1d1d1f bg=#ffffff REVERSED
+11   3..44  fg=#1d1d1f bg=#ffffff
+11  44..45  fg=#b35c00 bg=#ffffff
+12   0..45  fg=#b35c00 bg=#ffffff
