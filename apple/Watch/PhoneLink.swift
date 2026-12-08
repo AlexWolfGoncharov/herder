@@ -116,9 +116,11 @@ final class PhoneLink: NSObject {
         guard session.activationState == .activated, let data = try? WatchCoding.encode(request) else { return .unavailable }
         return await withCheckedContinuation { continuation in
             let answer = Answer(continuation)
-            session.sendMessageData(data, replyHandler: { data in
+            // `@Sendable`, or Swift makes these main-actor closures, as they are written in
+            // one; WatchConnectivity calls them on its own queue, and Swift 6 traps the app there.
+            session.sendMessageData(data, replyHandler: { @Sendable data in
                 answer.resume((try? WatchCoding.decode(WatchMessage.self, from: data)) ?? .unavailable)
-            }, errorHandler: { _ in
+            }, errorHandler: { @Sendable _ in
                 answer.resume(.unavailable)
             })
             Task {

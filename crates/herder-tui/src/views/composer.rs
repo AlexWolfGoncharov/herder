@@ -34,10 +34,11 @@ use crate::app::{App, Focus};
 use crate::compose::Act;
 use crate::mouse::{Click, Hits};
 use crate::session::{Delivery, Session};
+use crate::ui::Tone;
 use crate::ui::input::Prompt;
 use crate::ui::popup::Popup;
 use crate::ui::request::{self, Request};
-use crate::ui::{Ui, badge, fit, spread};
+use crate::ui::{GAP, Ui, badge, fit, spread};
 
 /// Rows of a request's body before `f` shows the rest.
 const REQUEST_ROWS: usize = 15;
@@ -239,11 +240,17 @@ fn chips(app: &App, width: u16) -> Vec<Line<'static>> {
     badge::chip_rows(chips, usize::from(Prompt::text_width(width)))
 }
 
-/// The prompt's meta, `provider · model · mode`, `width` columns wide: the provider
-/// gives way first, then the model is cut; the mode, what the agent may do, stays whole.
+/// The prompt's meta, `provider · model · mode`, `width` columns wide: the provider gives
+/// way first, then the model; the mode, what the agent may do, stays whole.
 fn meta(app: &App, session: &Session, width: u16) -> Line<'static> {
     let ui = app.ui();
-    let mode = Span::styled(mode_label(session.permission_mode), ui.text());
+    // Muted with the rest, unless the agent may do anything: then it stands out.
+    let mode_style = if session.permission_mode == herder_protocol::PermissionMode::FullAccess {
+        ui.strong()
+    } else {
+        ui.muted()
+    };
+    let mode = Span::styled(mode_label(session.permission_mode), mode_style);
     let model =
         (!session.model.is_empty()).then(|| Span::styled(session.model.clone(), ui.muted()));
     let provider = session
@@ -262,16 +269,12 @@ fn meta(app: &App, session: &Session, width: u16) -> Line<'static> {
     if full.width() <= width {
         return full;
     }
-    // A model cut to less than a few columns says nothing: the mode alone then.
-    let room = width.saturating_sub(mode.width() + crate::ui::width(ui.glyphs.separator));
-    match model.filter(|_| room >= 6) {
-        Some(model) => {
-            let mut line = fit(Line::from(model), room, ui.glyphs);
-            line.spans
-                .push(Span::styled(ui.glyphs.separator, ui.muted()));
-            line.spans.push(mode);
-            line
-        }
+    // A cut model name says little: the model whole beside the mode, else the mode alone.
+    let model = model.filter(|model| {
+        model.width() + crate::ui::width(ui.glyphs.separator) + mode.width() <= width
+    });
+    match model {
+        Some(model) => Line::from(ui.joined([model, mode])),
         None => fit(Line::from(mode), width, ui.glyphs),
     }
 }
@@ -421,11 +424,7 @@ pub(super) fn draw(
     status_row(frame, status_text, app, session, compact);
     let buf = frame.buffer_mut();
     if let Some((text, fork)) = app.open.as_ref().and_then(|key| app.read_only(key)) {
-        let style = if fork {
-            Style::new().fg(ui.theme.error)
-        } else {
-            ui.muted()
-        };
+        let style = if fork { ui.failure() } else { ui.muted() };
         fit(
             Line::styled(text, style),
             usize::from(prompt.width),
@@ -447,8 +446,7 @@ pub(super) fn draw(
     let focused = app.focus == Focus::Composer;
     let mut widget = Prompt::new(ui, &app.compose.editor)
         .focused(focused)
-        .chips(chips(app, inner.width))
-        .meta(meta(app, session, inner.width.saturating_sub(6)));
+        .chips(chips(app, inner.width));
     if !session.questions.is_empty() {
         widget = widget
             .accent(ui.theme.attention)
@@ -490,7 +488,6 @@ pub(super) fn draw(
 /// command's error. At the right, the busiest usage window of the session's account.
 fn status_row(frame: &mut Frame, area: Rect, app: &App, session: &Session, compact: bool) {
     let ui = app.ui();
-    let theme = ui.theme;
     let mut left = Vec::new();
     let error = app
         .open
@@ -499,7 +496,7 @@ fn status_row(frame: &mut Frame, area: Rect, app: &App, session: &Session, compa
     if let Some(error) = error {
         left.push(Span::styled(
             format!("{} ", ui.glyphs.check_fail),
-            Style::new().fg(theme.error),
+            ui.failure(),
         ));
         left.push(Span::styled(error.clone(), ui.muted()));
     } else if session.turn.is_some() {
@@ -527,13 +524,29 @@ fn status_row(frame: &mut Frame, area: Rect, app: &App, session: &Session, compa
         }
         left.push(Span::styled(
             format!("{queued} queued"),
-            Style::new().fg(theme.warning),
+            ui.tone(Tone::Warning),
         ));
     }
     let left = Line::from(left);
-    let right = usage(app, session, compact).unwrap_or_default();
+    // At the right, `provider · model · mode`, then the account's usage: the meta gives way
+    // first, as `meta` cuts it, and the usage stays.
+    let usage = usage(app, session, compact).unwrap_or_default();
+    let width = usize::from(area.width);
+    let taken = left.width() + usage.width() + if left.width() > 0 { GAP } else { 0 };
+    // The mode stays whole: the turn's words are cut for it first.
+    let mode = crate::ui::width(mode_label(session.permission_mode));
+    let room = width
+        .saturating_sub(taken + if usage.width() > 0 { GAP } else { 0 })
+        .max(mode);
+    let mut right = meta(app, session, u16::try_from(room).unwrap_or(u16::MAX));
+    if usage.width() > 0 {
+        if right.width() > 0 {
+            right.spans.push(Span::raw(" ".repeat(GAP)));
+        }
+        right.spans.extend(usage.spans);
+    }
     // An error that does not fit beside the usage takes the row: it says what to do now.
-    let right = if error.is_some() && left.width() + 2 + right.width() > usize::from(area.width) {
+    let right = if error.is_some() && left.width() + GAP + right.width() > width {
         Line::default()
     } else {
         right
@@ -584,22 +597,15 @@ fn usage(app: &App, session: &Session, compact: bool) -> Option<Line<'static>> {
     Some(Line::from(spans))
 }
 
-/// [`waiting`] as one glyph, for compact rows.
-pub(super) fn waiting_glyph(session: &Session) -> Option<(&'static str, Style)> {
-    waiting(session).map(|(label, style)| (if label == "question" { "?" } else { "!" }, style))
-}
-
-/// The session list's badge for a session waiting on the user, instead of its status. A
-/// child's request put to its primary session first does not wait on the user yet.
-pub(super) fn waiting(session: &Session) -> Option<(&'static str, Style)> {
+/// The mark of a session waiting on the user, instead of its status: `!` for an approval,
+/// `?` for a question. A child's request put to its primary session first does not wait on
+/// the user yet.
+pub(super) fn waiting_glyph(session: &Session) -> Option<&'static str> {
     let user = |route: &Route| *route == Route::User;
-    let attention = Style::new()
-        .fg(ratatui::style::Color::Magenta)
-        .add_modifier(ratatui::style::Modifier::BOLD);
     if session.approvals.iter().any(|a| user(&a.routed_to)) {
-        Some(("approve?", attention))
+        Some("!")
     } else if session.questions.iter().any(|q| user(&q.routed_to)) {
-        Some(("question", attention))
+        Some("?")
     } else {
         None
     }

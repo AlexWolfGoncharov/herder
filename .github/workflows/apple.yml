@@ -373,6 +373,25 @@ jobs:
             -scheme herder-watchOS-Screenshots -destination "platform=watchOS Simulator,id=$device" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/watch.xcresult" \
             COMPILER_INDEX_STORE_ENABLE=NO
+      # The screenshots run the demo, which never touches WatchConnectivity: this runs the app
+      # itself, as a wrist does, and fails when it dies at launch.
+      - name: Launch the real watch app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: apple/scripts/launch-watch.sh "$device" "$RUNNER_TEMP/LaunchData"
+      # What a watch installs: the device build needs a slice for Series 4-8 and SE (arm64_32).
+      - name: Check the watch app's device build
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          xcodebuild build -quiet -skipPackagePluginValidation -project apple/herder.xcodeproj -scheme herder-watchOS \
+            -configuration Release -destination "generic/platform=watchOS" -derivedDataPath "$RUNNER_TEMP/DeviceData" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+          app="$RUNNER_TEMP/DeviceData/Build/Products/Release-watchos/herder.app"
+          lipo -info "$app/herder"
+          lipo -archs "$app/herder" | tr ' ' '\n' | grep -qx arm64_32 || { echo "::error::no arm64_32 slice"; exit 1; }
+          plutil -p "$app/Info.plist"
+          for widget in "$app"/PlugIns/*.appex; do lipo -info "$widget/$(basename "${widget%.appex}")"; done
       - name: Print the failing tests' assertions
         if: failure()
         run: |
