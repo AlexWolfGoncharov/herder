@@ -1,9 +1,15 @@
 # Selected-passage comments
 
-These existing captures are historical fixtures from PR #846 at
+The seven `passage-comments-*` captures are historical fixtures from PR #846 at
 `e7dff78dad4c34ef15d812d23457ad8e8555901a`. They have not been recaptured on
 the current main baseline; they illustrate the feature, not the separately reviewed
 Mac session layout change.
+
+The `passage-after-return-{end,earlier}.png` captures were generated on 2026-12-08
+from the reconstructed feature (`2f170cc1`) over main `f7cacd3e`, using
+`PassageSelectionTests` with synthetic session data at 680 × 900 points. They show
+Enter adding a comment while following the end or reading earlier, using main's
+unbounded composer layout. These are macOS view captures, not iPhone captures.
 
 - `passage-comments-{390,680}-{light,dark}.png`: the shared Apple views rendered by
   `PassageCommentScreenshotTests` on macOS at narrow and desktop widths. These are view
@@ -18,7 +24,7 @@ Regenerate the Apple snapshots:
 
 ```sh
 HERDER_SCREENSHOT_DIR="$PWD/docs/screenshots/p0-0-comment-selection" \
-  swift test --package-path apple/HerderKit --no-parallel --filter PassageCommentScreenshotTests
+  swift test --package-path apple/HerderKit --no-parallel --filter 'PassageCommentScreenshotTests|PassageSelectionTests'
 ```
 
 Regenerate the GTK snapshot on Linux with GTK 4, libadwaita and Xvfb installed:
