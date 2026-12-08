@@ -7,6 +7,7 @@ import SwiftUI
 struct SessionView: View {
     let fleet: Fleet
     let key: SessionKey
+    var drafts: PromptDrafts = .shared
     /// Opens another session (a child); `nil` pushes it.
     var open: ((SessionKey) -> Void)?
 
@@ -14,7 +15,7 @@ struct SessionView: View {
         // A session a hub replicates is listed from its host or from the hub as they
         // connect and drop. The view stays as it is, and shows the copy that has the most of
         // the session: nothing it shows goes away for a connection.
-        SessionPane(fleet: fleet, key: fleet.source(for: key), opened: key, open: open)
+        SessionPane(fleet: fleet, key: fleet.source(for: key), opened: key, drafts: drafts, open: open)
     }
 }
 
@@ -25,6 +26,7 @@ private struct SessionPane: View {
     let fleet: Fleet
     let key: SessionKey
     let opened: SessionKey
+    let drafts: PromptDrafts
     /// Opens another session (a child); `nil` pushes it.
     var open: ((SessionKey) -> Void)?
     @State private var pushedFork: SessionKey?
@@ -60,6 +62,10 @@ private struct SessionPane: View {
         let model = fleet.session(key)
         let listed = fleet.listed(key)
         let summary = fleet.lists.projects.lazy.flatMap(\.sessions).first { $0.key == listed }
+        let passageComments = model.flatMap { model -> PassageComments? in
+            guard !showsTerminal, readOnly(model, summary) == nil else { return nil }
+            return drafts.passageComments(for: PromptDrafts.key(opened))
+        }
         let blocks = fleet.transcript(key)
         let matches = find.shown ? find.matches(blocks) : []
         VStack(spacing: 0) {
@@ -161,6 +167,7 @@ private struct SessionPane: View {
         .environment(\.prLinks, PRLinks(linkablePRs))
         .environment(\.transcriptExpanded, $expanded)
         .environment(\.pageHeights, pageHeights)
+        .environment(\.passageComments, passageComments)
         .background(.ground)
         .overlay(alignment: .trailing) { EmptyView() }
         .safeAreaInset(edge: .trailing, spacing: 0) {
@@ -186,11 +193,11 @@ private struct SessionPane: View {
         .task(id: key) { await fleet.showLatest(key) }
         .onDisappear { fleet.unwatch(opened) }
         // Its keys are the menu bar's; a fork pushed over it takes them.
-        .focusedSceneValue(\.sessionCommands, pushedFork == nil ? commands(model) : nil)
+        .focusedSceneValue(\.sessionCommands, pushedFork == nil ? commands(model, passageComments: passageComments) : nil)
         .navigationDestination(isPresented: Binding(
             get: { pushedFork != nil }, set: { if !$0 { pushedFork = nil } }
         )) {
-            if let key = pushedFork { SessionView(fleet: fleet, key: key) }
+            if let key = pushedFork { SessionView(fleet: fleet, key: key, drafts: drafts) }
         }
         .sheet(isPresented: $inspectorSheet) {
             SessionInspector(fleet: fleet, key: key)
@@ -347,13 +354,14 @@ private struct SessionPane: View {
     private func toggleFind() { find.shown.toggle() }
 
     /// The header buttons' actions, for the menu bar (`HerderCommands`), which holds their keys.
-    private func commands(_ model: SessionModel?) -> SessionCommands {
+    private func commands(_ model: SessionModel?, passageComments: PassageComments?) -> SessionCommands {
         #if os(macOS)
         let list: (() -> Void)? = { listHidden.toggle() }
         #else
         let list: (() -> Void)? = nil
         #endif
         return SessionCommands(
+            passageComments: passageComments,
             terminal: ownsTerminal && model?.state != .archived ? { showsTerminal.toggle() } : nil,
             showsTerminal: showsTerminal,
             find: showsTerminal ? nil : { toggleFind() },
@@ -483,7 +491,7 @@ private struct SessionPane: View {
                         .foregroundStyle(Theme.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Composer(fleet: fleet, key: key, draft: opened, model: model) { host, account in
+                Composer(fleet: fleet, key: key, draft: opened, model: model, drafts: drafts) { host, account in
                     Task {
                         guard let fork = await fleet.handOff(key, to: host, account: account) else { return }
                         if let open { open(fork) } else { pushedFork = fork }
@@ -815,8 +823,10 @@ private struct Composer: View {
     /// The session as it was opened, which its draft is kept by: `key` may be another copy.
     let draft: SessionKey
     let model: SessionModel
+    let drafts: PromptDrafts
     /// Hands the session off to a machine, on an account or the machine's default.
     let handOff: (HostId, AccountId?) -> Void
+    @Environment(\.passageComments) private var passageComments
     @State private var text = ""
     @State private var images: [Herder.Image] = []
     @State private var files: [PromptFile] = []
@@ -873,7 +883,7 @@ private struct Composer: View {
             }
         }
         .onAppear {
-            if let kept = PromptDrafts.shared.load(PromptDrafts.key(draft)) {
+            if let kept = drafts.load(PromptDrafts.key(draft)) {
                 text = kept.text
                 images = kept.herderImages
                 files = kept.promptFiles
@@ -882,15 +892,15 @@ private struct Composer: View {
         // Kept a moment after the last keystroke, and at once on leaving.
         .task(id: draftContent) {
             guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            PromptDrafts.shared.save(draftContent, for: PromptDrafts.key(draft))
+            drafts.save(draftContent, for: PromptDrafts.key(draft))
         }
         .onDisappear {
-            PromptDrafts.shared.save(draftContent, for: PromptDrafts.key(draft))
+            drafts.save(draftContent, for: PromptDrafts.key(draft))
         }
     }
 
     private var draftContent: PromptDrafts.Content {
-        PromptDrafts.Content(text: text, images: images, files: files)
+        PromptDrafts.Content(text: text, images: images, files: files, comments: passageComments?.items ?? [])
     }
 
     /// The machine's accounts, the session's provider's first; picking one moves the session to
@@ -940,7 +950,7 @@ private struct Composer: View {
         self.text = ""
         self.images = []
         self.files = []
-        PromptDrafts.shared.save(PromptDrafts.Content(text: "", images: []), for: PromptDrafts.key(draft))
+        drafts.save(PromptDrafts.Content(text: "", images: []), for: PromptDrafts.key(draft))
         if model.state == .archived {
             Task { await fleet.unarchiveAndSubmit(text, images: images, files: files, to: key) }
         } else {
