@@ -9,9 +9,9 @@ The `passage-after-return-{end,earlier}.png` captures use `PassageSelectionTests
 at 680 × 900 points. They show Enter adding a comment while following the end or
 reading earlier. The other six Apple images use `PassageCommentScreenshotTests`.
 
-The GTK capture remains a historical fixture from PR #846 at
-`e7dff78dad4c34ef15d812d23457ad8e8555901a`; Linux recapture and feature-only
-validation are pending the coordinated Linux test run.
+The GTK capture was regenerated on 2026-12-08 from the feature-only tree
+(`45c6e550`) over main `f7cacd3e`, using the GTK session test under Xvfb with
+synthetic data. It includes no Linux prompt-draft isolation changes.
 
 - `passage-comments-{390,680}-{light,dark}.png`: the shared Apple views rendered by
   `PassageCommentScreenshotTests` on macOS at narrow and desktop widths. These are view
