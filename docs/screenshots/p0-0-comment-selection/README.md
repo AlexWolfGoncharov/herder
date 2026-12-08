@@ -1,18 +1,5 @@
 # Selected-passage comments
 
-The eight Apple captures were regenerated on 2026-12-08 from the reconstructed
-feature (`2f170cc1`) over main `f7cacd3e`, using the isolated native test cache.
-They use main's unbounded composer layout, without the separately reviewed session
-layout change. All are macOS view captures with synthetic data, not iPhone captures.
-
-The `passage-after-return-{end,earlier}.png` captures use `PassageSelectionTests`
-at 680 × 900 points. They show Enter adding a comment while following the end or
-reading earlier. The other six Apple images use `PassageCommentScreenshotTests`.
-
-The GTK capture was regenerated on 2026-12-08 from the feature-only tree
-(`45c6e550`) over main `f7cacd3e`, using the GTK session test under Xvfb with
-synthetic data. It includes no Linux prompt-draft isolation changes.
-
 - `passage-comments-{390,680}-{light,dark}.png`: the shared Apple views rendered by
   `PassageCommentScreenshotTests` on macOS at narrow and desktop widths. These are view
   snapshots, not iOS Simulator captures.
@@ -26,7 +13,7 @@ Regenerate the Apple snapshots:
 
 ```sh
 HERDER_SCREENSHOT_DIR="$PWD/docs/screenshots/p0-0-comment-selection" \
-  swift test --package-path apple/HerderKit --no-parallel --filter 'PassageCommentScreenshotTests|PassageSelectionTests'
+  swift test --package-path apple/HerderKit --no-parallel --filter PassageCommentScreenshotTests
 ```
 
 Regenerate the GTK snapshot on Linux with GTK 4, libadwaita and Xvfb installed:

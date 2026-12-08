@@ -53,6 +53,8 @@ private struct SessionPane: View {
     /// Where the reader is up the transcript, by the rows they read; see `TranscriptPlace`.
     @State private var place = TranscriptPlace()
     @State private var find = TranscriptFind()
+    /// Queue and draft content scroll within a bounded area instead of hiding the transcript.
+    @State private var controlsHeight: CGFloat = 0
     /// The folded blocks shown open, by id; outside the rows, so a row drawn again keeps them.
     @State private var expanded: Set<String> = []
     /// Each artifact's page height as last measured, kept for the same reason.
@@ -68,6 +70,8 @@ private struct SessionPane: View {
         }
         let blocks = fleet.transcript(key)
         let matches = find.shown ? find.matches(blocks) : []
+        GeometryReader { pane in
+        let controlsBudget = max(1, pane.size.height / 2)
         VStack(spacing: 0) {
             if let parent = model?.parent {
                 ChildBanner(fleet: fleet, parent: SessionKey(hostId: key.hostId, sessionId: parent), open: open)
@@ -160,7 +164,22 @@ private struct SessionPane: View {
             }
             }
             if let model {
+                #if os(macOS)
+                ScrollView {
+                    controls(model, summary)
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { height in
+                            if height.isFinite, abs(controlsHeight - height) > 0.5 { controlsHeight = height }
+                        }
+                }
+                .frame(height: min(controlsHeight > 0 ? controlsHeight : controlsBudget, controlsBudget))
+                .scrollDisabled(controlsHeight <= controlsBudget)
+                .defaultScrollAnchor(.bottom)
+                .accessibilityIdentifier("session-controls-viewport")
+                #else
                 controls(model, summary)
+                #endif
             }
             }
         }
@@ -217,6 +236,7 @@ private struct SessionPane: View {
             }
         }
         #endif
+        }
     }
 
     /// Scrolls the transcript to the block `id`. The reader no longer follows the end, unless
