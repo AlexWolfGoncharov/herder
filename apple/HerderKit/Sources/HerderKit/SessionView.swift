@@ -51,12 +51,25 @@ private struct SessionPane: View {
     /// Where the reader is up the transcript, by the rows they read; see `TranscriptPlace`.
     @State private var place = TranscriptPlace()
     @State private var find = TranscriptFind()
+    /// Queue and draft content scroll within a bounded area instead of hiding the transcript.
+    @State private var controlsHeight: CGFloat = 0
     /// The folded blocks shown open, by id; outside the rows, so a row drawn again keeps them.
     @State private var expanded: Set<String> = []
     /// Each artifact's page height as last measured, kept for the same reason.
     @State private var pageHeights = PageHeights()
 
     var body: some View {
+        #if os(macOS)
+        GeometryReader { pane in
+            paneContent(controlsBudget: max(1, pane.size.height / 2))
+        }
+        #else
+        paneContent(controlsBudget: 0)
+        #endif
+    }
+
+    @ViewBuilder
+    private func paneContent(controlsBudget: CGFloat) -> some View {
         let model = fleet.session(key)
         let listed = fleet.listed(key)
         let summary = fleet.lists.projects.lazy.flatMap(\.sessions).first { $0.key == listed }
@@ -154,7 +167,22 @@ private struct SessionPane: View {
             }
             }
             if let model {
+                #if os(macOS)
+                ScrollView {
+                    controls(model, summary)
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { height in
+                            if height.isFinite, abs(controlsHeight - height) > 0.5 { controlsHeight = height }
+                        }
+                }
+                .frame(height: min(controlsHeight > 0 ? controlsHeight : controlsBudget, controlsBudget))
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.bottom)
+                .accessibilityIdentifier("session-controls-viewport")
+                #else
                 controls(model, summary)
+                #endif
             }
             }
         }

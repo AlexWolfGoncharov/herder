@@ -1,0 +1,266 @@
+Main layout baseline (expected failure)
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite QueuedComposerLayoutTests started.
+◇ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) started.
+◇ Test case passing 1 argument size → (442.0, 470.0) to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) started.
+⎙ Attached 'crowded-442x470.png' to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:).
+layout crowded-442x470.png: transcript=0.0, pane=470.0
+✘ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) recorded an issue with 1 argument size → (442.0, 470.0) at QueuedComposerLayoutTests.swift:111:9: Expectation failed: (height → 0.0) >= (100 → 100.0)
+↳ The header and controls must leave a readable transcript
+✘ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) recorded an issue with 1 argument size → (442.0, 470.0) at QueuedComposerLayoutTests.swift:120:32: Expectation failed: controls → nil
+↳ The crowded controls need their own scroll viewport
+◇ Test case passing 1 argument size → (900.0, 700.0) to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) started.
+⎙ Attached 'crowded-900x700.png' to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:).
+layout crowded-900x700.png: transcript=134.0, pane=700.0
+✘ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) recorded an issue with 1 argument size → (900.0, 700.0) at QueuedComposerLayoutTests.swift:120:32: Expectation failed: controls → nil
+↳ The crowded controls need their own scroll viewport
+✘ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) with 2 test cases failed after 11.220 seconds with 3 issues.
+◇ Test aShortComposerUsesOnlyTheHeightItNeeds() started.
+⎙ Attached 'short-900x700.png' to aShortComposerUsesOnlyTheHeightItNeeds().
+layout short-900x700.png: transcript=462.0, pane=700.0
+✔ Test aShortComposerUsesOnlyTheHeightItNeeds() passed after 5.376 seconds.
+◇ Test aShortDraftKeepsTheQueuesOwnScrollEnabled() started.
+⎙ Attached 'queue-short-900x900.png' to aShortDraftKeepsTheQueuesOwnScrollEnabled().
+layout queue-short-900x900.png: transcript=493.0, pane=900.0
+✔ Test aShortDraftKeepsTheQueuesOwnScrollEnabled() passed after 5.469 seconds.
+✘ Suite QueuedComposerLayoutTests failed after 22.067 seconds with 3 issues.
+↳ /// The same in-memory session at a crowded Mac pane size and a normal window size.
+↳ /// HERDER_SCREENSHOT_DIR exports the PNGs, as the other HerderKit screenshot suites do.
+✘ Test run with 3 tests in 1 suite failed after 22.067 seconds with 3 issues.
+
+
+Final layout change (pass)
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite QueuedComposerLayoutTests started.
+◇ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) started.
+◇ Test case passing 1 argument size → (442.0, 470.0) to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) started.
+⎙ Attached 'crowded-442x470.png' to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:).
+layout crowded-442x470.png: transcript=121.0, pane=470.0
+◇ Test case passing 1 argument size → (900.0, 700.0) to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) started.
+⎙ Attached 'crowded-900x700.png' to queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:).
+layout crowded-900x700.png: transcript=260.0, pane=700.0
+✔ Test queuedReportsAndAPlainDraftLeaveTheTranscriptVisible(size:) with 2 test cases passed after 8.676 seconds.
+◇ Test aShortComposerUsesOnlyTheHeightItNeeds() started.
+⎙ Attached 'short-900x700.png' to aShortComposerUsesOnlyTheHeightItNeeds().
+layout short-900x700.png: transcript=462.0, pane=700.0
+✔ Test aShortComposerUsesOnlyTheHeightItNeeds() passed after 3.970 seconds.
+◇ Test aShortDraftKeepsTheQueuesOwnScrollEnabled() started.
+⎙ Attached 'queue-short-900x900.png' to aShortDraftKeepsTheQueuesOwnScrollEnabled().
+layout queue-short-900x900.png: transcript=491.0, pane=900.0
+✔ Test aShortDraftKeepsTheQueuesOwnScrollEnabled() passed after 4.502 seconds.
+✔ Suite QueuedComposerLayoutTests passed after 17.149 seconds.
+✔ Test run with 3 tests in 1 suite passed after 17.150 seconds.
+
+
+Focused complete queue gesture (pass)
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite QueuedComposerLayoutTests started.
+◇ Test aShortDraftKeepsTheQueuesOwnScrollEnabled() started.
+⎙ Attached 'queue-short-900x900.png' to aShortDraftKeepsTheQueuesOwnScrollEnabled().
+layout queue-short-900x900.png: transcript=491.0, pane=900.0
+✔ Test aShortDraftKeepsTheQueuesOwnScrollEnabled() passed after 4.697 seconds.
+✔ Suite QueuedComposerLayoutTests passed after 4.697 seconds.
+✔ Test run with 1 test in 1 suite passed after 4.697 seconds.
+
+
+Related queue, draft and scroll helper tests (pass)
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite SidewaysScrollTests started.
+◇ Suite QueueTests started.
+◇ Suite ScrollDeferralTests started.
+◇ Suite PromptDraftsTests started.
+◇ Test anEdgeFadesWhereContentGoesOnPastIt() started.
+◇ Test movesAsListsReportThem() started.
+◇ Test theTrayRemovesReordersMergesAndSendsOneNowAndFollowsOtherClients() started.
+◇ Test movingAnEmptyPromptKeepsTheOtherProjectsDraft() started.
+◇ Test aDraftIsKeptPerProjectWithItsImages() started.
+◇ Test mergesTheUsersOwnPromptsAroundOthers() started.
+◇ Test aDraftKeepsItsFilesAndIsKeptForThemAlone() started.
+◇ Test newSessionDraftsStayListedTheLastWrittenFirstUntilEmptied() started.
+◇ Test aDroppedDraftIsNotKeptAgainUntilOpenedAnew() started.
+◇ Test anEmptiedDraftIsForgotten() started.
+✔ Test anEdgeFadesWhereContentGoesOnPastIt() passed after 0.001 seconds.
+◇ Test eachSessionKeepsItsOwnDraft() started.
+✔ Suite SidewaysScrollTests passed after 0.001 seconds.
+◇ Test nothingWaitsWithoutAScroll() started.
+◇ Test aPromptMovesWithItsDraftToAnotherProject() started.
+fatal: not a git repository: '/private/var/folders/pn/qb2gb_j913q56q0r5w1p2v0m0000gn/T/.tmpxCHRb2/app/.git'
+fatal: not a git repository: '/private/var/folders/pn/qb2gb_j913q56q0r5w1p2v0m0000gn/T/.tmpxCHRb2/app/.git'
+fatal: not a git repository: '/private/var/folders/pn/qb2gb_j913q56q0r5w1p2v0m0000gn/T/.tmpxCHRb2/skills-work/.git'
+fatal: not a git repository: '/private/var/folders/pn/qb2gb_j913q56q0r5w1p2v0m0000gn/T/.tmpxCHRb2/skills-work/.git'
+fatal: not a git repository: '/private/var/folders/pn/qb2gb_j913q56q0r5w1p2v0m0000gn/T/.tmpxCHRb2/imports/.git'
+fatal: not a git repository: '/private/var/folders/pn/qb2gb_j913q56q0r5w1p2v0m0000gn/T/.tmpxCHRb2/imports/.git'
+✔ Test nothingWaitsWithoutAScroll() passed after 5.622 seconds.
+✔ Test movesAsListsReportThem() passed after 5.622 seconds.
+◇ Test aChangeDuringAnEndlessScrollAppliesWithinTheHold() started.
+✔ Test mergesTheUsersOwnPromptsAroundOthers() passed after 5.628 seconds.
+✔ Test aDraftKeepsItsFilesAndIsKeptForThemAlone() passed after 5.630 seconds.
+✔ Test aDroppedDraftIsNotKeptAgainUntilOpenedAnew() passed after 5.630 seconds.
+✔ Test newSessionDraftsStayListedTheLastWrittenFirstUntilEmptied() passed after 5.630 seconds.
+✔ Test eachSessionKeepsItsOwnDraft() passed after 5.630 seconds.
+✔ Test anEmptiedDraftIsForgotten() passed after 5.630 seconds.
+✔ Test aPromptMovesWithItsDraftToAnotherProject() passed after 5.630 seconds.
+✔ Test movingAnEmptyPromptKeepsTheOtherProjectsDraft() passed after 5.630 seconds.
+✔ Test aDraftIsKeptPerProjectWithItsImages() passed after 5.630 seconds.
+✔ Suite PromptDraftsTests passed after 5.630 seconds.
+✔ Test aChangeDuringAnEndlessScrollAppliesWithinTheHold() passed after 0.510 seconds.
+◇ Test anApprovalDuringAScrollAppliesAtOnce() started.
+✔ Test anApprovalDuringAScrollAppliesAtOnce() passed after 0.003 seconds.
+◇ Test whatNeedsTheUserIsUrgent() started.
+✔ Test whatNeedsTheUserIsUrgent() passed after 0.001 seconds.
+✔ Suite ScrollDeferralTests passed after 6.136 seconds.
+✔ Test theTrayRemovesReordersMergesAndSendsOneNowAndFollowsOtherClients() passed after 6.492 seconds.
+✔ Suite QueueTests passed after 6.492 seconds.
+✔ Test run with 16 tests in 4 suites passed after 6.492 seconds.
+
+
+Changed branch broad scroll attempt (terminated during coordinator test)
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite FoldSpotTests started.
+◇ Suite TranscriptCacheTests started.
+◇ Suite TranscriptScrollTests started.
+◇ Test aLineOutOfSightLandsAtTheViewsEdge() started.
+◇ Test theTranscriptIsBuiltOncePerChange() started.
+◇ Test aLongSessionsTranscriptBuildsWithinBudget() started.
+◇ Test theFoldedLineTakesTheClosingLinesPlaceOnScreen() started.
+◇ Test aLongSessionOpensAtItsEndAndFollowsWhatComes() started.
+✔ Test theFoldedLineTakesTheClosingLinesPlaceOnScreen() passed after 0.001 seconds.
+✔ Test aLineOutOfSightLandsAtTheViewsEdge() passed after 0.001 seconds.
+✔ Suite FoldSpotTests passed after 0.001 seconds.
+✔ Test aLongSessionsTranscriptBuildsWithinBudget() passed after 0.710 seconds.
+✔ Test theTranscriptIsBuiltOncePerChange() passed after 0.710 seconds.
+✔ Suite TranscriptCacheTests passed after 0.710 seconds.
+✔ Test aLongSessionOpensAtItsEndAndFollowsWhatComes() passed after 2.143 seconds.
+◇ Test aSessionOpenedAsItsHistoryLoadsStaysAtItsEnd() started.
+✔ Test aSessionOpenedAsItsHistoryLoadsStaysAtItsEnd() passed after 0.874 seconds.
+◇ Test scrolledUpTheReaderKeepsTheirPlaceAsOutputComes() started.
+✔ Test scrolledUpTheReaderKeepsTheirPlaceAsOutputComes() passed after 8.033 seconds.
+◇ Test aWheelUpJustAfterTheTranscriptWentToItsEndMovesAsFarAsScrolled() started.
+✔ Test aWheelUpJustAfterTheTranscriptWentToItsEndMovesAsFarAsScrolled() passed after 1.032 seconds.
+◇ Test scrollingUpMovesAsFarAsScrolled() started.
+✔ Test scrollingUpMovesAsFarAsScrolled() passed after 1.887 seconds.
+◇ Test aLongSessionKeepsItsRowsOnScreenWhereverItIsScrolled() started.
+✔ Test aLongSessionKeepsItsRowsOnScreenWhereverItIsScrolled() passed after 35.328 seconds.
+◇ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) started.
+◇ Test case passing 1 argument lead → false to aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) started.
+◇ Test case passing 1 argument lead → true to aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) started.
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 2 of 1741.0 moved 1290.0, to 68668.0 of 74407.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 3 of 1741.0 moved 0.0, to 68668.0 of 74407.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 4 of 1741.0 moved 0.0, to 68668.0 of 74407.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 5 of 1741.0 moved 0.0, to 68668.0 of 74407.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 6 of 1741.0 moved 0.0, to 68668.0 of 74407.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 7 of 1741.0 moved 0.0, to 68668.0 of 74407.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) with 2 test cases failed after 53.593 seconds with 6 issues.
+↳ /// The owner's session went blank on the Mac as a trackpad flicked it up from its end: the
+↳ /// view jumped to the middle of the transcript, over rows it never drew.
+◇ Test scrolledUpACoordinatorKeepsTheReadersPlaceAsItsChildrenWork() started.
+
+
+Unchanged main focused flick test (failure)
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite TranscriptScrollTests started.
+◇ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) started.
+◇ Test case passing 1 argument lead → false to aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) started.
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 0 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 1 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 2 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 3 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 4 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 5 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 6 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → false at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 7 of 1741.0 moved 0.0, to 23202.5 of 23751.0
+◇ Test case passing 1 argument lead → true to aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) started.
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 0 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 1 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 2 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 3 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 4 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 5 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 6 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) recorded an issue with 1 argument lead → true at TranscriptScrollTests.swift:259:13: Expectation failed: (abs((before - scroll.top) - moved) < 20 → false) || (scroll.top < 1 → false)
+↳ // Rows above measured as they land shift the offset a point or so; the jump the owner
+↳ // saw went thousands of points, into the middle of the transcript.
+↳ flick 7 of 1741.0 moved 0.0, to 76085.0 of 76633.0
+✘ Test aTrackpadFlickUpFromTheEndMovesAsFarAsFlickedAndStaysDrawn(lead:) with 2 test cases failed after 105.054 seconds with 16 issues.
+↳ /// The owner's session went blank on the Mac as a trackpad flicked it up from its end: the
+↳ /// view jumped to the middle of the transcript, over rows it never drew.
+✘ Suite TranscriptScrollTests failed after 105.055 seconds with 16 issues.
+↳ /// The session view on a long session, in a window, scrolled as a mouse wheel scrolls it. Each
+↳ /// step waits for what it expects rather than for a set time, so a busy Mac only slows it; one
+↳ /// at a time, as their windows share the main loop.
+✘ Test run with 1 test in 1 suite failed after 105.055 seconds with 16 issues.
