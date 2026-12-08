@@ -286,6 +286,104 @@ fn the_composer_sends_prompts_which_wait_marked_until_they_join() {
     assert!(!has(&view.transcript_texts(), "One more."));
 }
 
+#[gtk::test]
+fn prompt_drafts_keep_text_selection_and_images_with_their_session() {
+    let (window, sent) = open("chat");
+    let view = window.session_view();
+    let buffer = view.prompt_buffer();
+    buffer.set_enable_undo(true);
+    view.append_prompt("Draft for A: café 🐑");
+    buffer.select_range(&buffer.iter_at_offset(15), &buffer.iter_at_offset(4));
+    let draft = view.prompt();
+    let image = png(40, 30, 0xf776_8eff);
+    view.attach_image(image.clone());
+    until("A's image", || view.attached().len() == 1);
+    let other = SessionKey {
+        host_id: api().host_id,
+        session_id: SessionId::new("s-docs"),
+    };
+    window.open(&other);
+    assert_eq!(view.key(), Some(other.clone()));
+    assert_eq!(view.prompt(), "");
+    assert!(view.attached().is_empty());
+    assert!(!buffer.can_undo());
+    view.append_prompt("Only for B");
+    view.press_in_prompt(gdk::Key::Return);
+    assert!(sent.borrow().iter().any(|command| matches!(command,
+        CommandBody::SendPrompt { session_id, text, images, .. }
+            if session_id == &other.session_id && text == "Only for B" && images.is_empty()
+    )));
+    window.open(&api());
+    assert_eq!(view.key(), Some(api()));
+    assert_eq!(view.prompt(), draft);
+    assert_eq!(buffer.cursor_position(), 15);
+    assert_eq!(buffer.iter_at_mark(&buffer.selection_bound()).offset(), 4);
+    assert!(!buffer.can_undo());
+    assert_eq!(view.attached(), ["image/png"]);
+    view.press_in_prompt(gdk::Key::Return);
+    assert!(sent.borrow().iter().any(|command| matches!(command,
+        CommandBody::SendPrompt { session_id, text, images, .. }
+            if session_id == &api().session_id && text == &draft
+                && images.len() == 1 && images[0].data == Bytes(image.clone())
+    )));
+    window.open(&other);
+    assert_eq!(view.prompt(), "");
+    window.open(&api());
+    assert_eq!(view.prompt(), "");
+    assert!(view.attached().is_empty());
+    window.root().close();
+}
+
+#[gtk::test]
+fn prompt_drafts_distinguish_the_same_session_id_on_different_hosts() {
+    let (window, _) = open("chat");
+    let view = window.session_view();
+    view.append_prompt("Draft on h1");
+    let (status, _) = moment("chat");
+    let mut fleet = machines(status);
+    let mut second = fleet[0].clone();
+    second.host_id = HostId::new("h2");
+    fleet.push(second);
+    window.set_sender(Rc::new(|_, _| {
+        Box::pin(async { Ok(CommandResult::Applied) })
+    }));
+    window.show_machines(&fleet);
+    let other = SessionKey {
+        host_id: HostId::new("h2"),
+        session_id: api().session_id,
+    };
+    window.open(&other);
+    assert_eq!(view.key(), Some(other.clone()));
+    assert_eq!(view.prompt(), "");
+    view.append_prompt("Draft on h2");
+    window.open(&api());
+    assert_eq!(view.prompt(), "Draft on h1");
+    window.open(&other);
+    assert_eq!(view.prompt(), "Draft on h2");
+    window.root().close();
+}
+
+#[gtk::test]
+fn prompt_drafts_discard_images_that_finish_loading_in_another_session() {
+    let (window, _) = open("chat");
+    let view = window.session_view();
+    let (finish, loading) = tokio::sync::oneshot::channel();
+    view.attach_pending_image(async move { loading.await.expect("the test supplies an image") });
+    let other = SessionKey {
+        host_id: api().host_id,
+        session_id: SessionId::new("s-docs"),
+    };
+    window.open(&other);
+    finish
+        .send(png(40, 30, 0xf776_8eff))
+        .expect("the loader is waiting");
+    settle(Duration::from_millis(300));
+    assert!(view.attached().is_empty());
+    window.open(&api());
+    assert!(view.attached().is_empty());
+    window.root().close();
+}
+
 /// Runs the main loop until `done` holds, for at most 10 s.
 fn until(what: &str, done: impl Fn() -> bool) {
     let end = std::time::Instant::now() + Duration::from_secs(10);
