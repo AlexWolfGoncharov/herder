@@ -914,7 +914,8 @@ private struct Composer: View {
                     // Whole or not at all: the inspector's details name it too.
                     ViewThatFits(in: .horizontal) {
                         Label(branch, systemImage: "arrow.triangle.branch").lineLimit(1).fixedSize()
-                        EmptyView()
+                        // An EmptyView contributes no candidate for ViewThatFits to select.
+                        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
                     }
                     .layoutPriority(-1)
                 }
