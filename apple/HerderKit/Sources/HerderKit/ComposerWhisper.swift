@@ -6,22 +6,68 @@ import Herder
 /// The composer shares one local model across windows.
 @MainActor
 enum ComposerWhisper {
-    private static var model: WhisperKit?
-    private static var loading: Task<Void, Error>?
-    private static var decoding: (id: UUID, task: Task<String, Error>)?
+    enum Model: String, CaseIterable {
+        case base, small, turbo, large
 
-    private static let cache = URL.cachesDirectory.appending(path: "herder/whisperkit")
-    private static let variant = "openai_whisper-large-v3-v20240930_turbo_632MB"
-    private static let folder = cache.appending(path: "models/argmaxinc/whisperkit-coreml/\(variant)")
-    private static let ready = cache.appending(path: "turbo-ready")
+        static let preferenceKey = "dictationWhisperModel"
 
-    static var installed: Bool {
-        FileManager.default.fileExists(atPath: ready.path) &&
-            FileManager.default.fileExists(atPath: folder.path)
+        var title: String {
+            switch self {
+            case .base: "Whisper Base"
+            case .small: "Whisper Small"
+            case .turbo: "Whisper Large-v3 Turbo"
+            case .large: "Whisper Large-v3"
+            }
+        }
+
+        var summary: String {
+            switch self {
+            case .base: "Smallest download. Suited to quick prompts and clear speech."
+            case .small: "Compact multilingual model with more capacity than Base."
+            case .turbo: "A faster version of Large-v3, suited to everyday multilingual dictation."
+            case .large: "Full-size multilingual model for accuracy. Uses more storage and may take longer."
+            }
+        }
+
+        var downloadBytes: Int64 {
+            switch self {
+            case .base: 147_000_000
+            case .small: 217_000_000
+            case .turbo: 646_000_000
+            case .large: 948_000_000
+            }
+        }
+
+        var variant: String {
+            switch self {
+            case .base: "openai_whisper-base"
+            case .small: "openai_whisper-small_216MB"
+            case .turbo: "openai_whisper-large-v3-v20240930_turbo_632MB"
+            case .large: "openai_whisper-large-v3_947MB"
+            }
+        }
+
+        var cache: URL {
+            // Turbo keeps its existing cache. A sibling directory isolates each other model’s
+            // weights, tokenizer and partial downloads so its Delete button is model-specific.
+            URL.cachesDirectory.appending(path: self == .turbo ? "herder/whisperkit" : "herder/whisperkit-\(rawValue)")
+        }
+
+        var folder: URL { cache.appending(path: "models/argmaxinc/whisperkit-coreml/\(variant)") }
+        var ready: URL { cache.appending(path: self == .turbo ? "turbo-ready" : "ready") }
     }
 
-    static var diskBytes: Int64 {
-        bytes(in: cache)
+    private static var loaded: (choice: Model, model: WhisperKit)?
+    private static var loading: (choice: Model, task: Task<Void, Error>)?
+    private static var decoding: (id: UUID, task: Task<String, Error>)?
+
+    static func installed(_ choice: Model) -> Bool {
+        FileManager.default.fileExists(atPath: choice.ready.path) &&
+            FileManager.default.fileExists(atPath: choice.folder.path)
+    }
+
+    static func diskBytes(_ choice: Model) -> Int64 {
+        bytes(in: choice.cache)
     }
 
     nonisolated static func bytes(in directory: URL) -> Int64 {
@@ -35,38 +81,48 @@ enum ComposerWhisper {
         return bytes
     }
 
-    static func removeDownload() throws {
+    static func removeDownload(_ choice: Model) throws {
         guard loading == nil, decoding == nil, !Dictation.isActive else {
             throw HerderError.Local(detail: "Finish dictation or wait for the download before deleting the model.")
         }
-        model = nil
-        if FileManager.default.fileExists(atPath: cache.path) {
-            try FileManager.default.removeItem(at: cache)
+        if loaded?.choice == choice { loaded = nil }
+        if FileManager.default.fileExists(atPath: choice.cache.path) {
+            try FileManager.default.removeItem(at: choice.cache)
         }
     }
 
-    static func prepare(downloadIfMissing: Bool = false, progress: (@Sendable (Progress) -> Void)? = nil) async throws {
-        if model != nil, installed { return }
-        if let loading { return try await loading.value }
-        guard installed || downloadIfMissing else {
-            throw HerderError.Local(detail: "Download the Whisper model in Dictation Settings first.")
+    static func prepare(_ choice: Model = .turbo, downloadIfMissing: Bool = false,
+                        progress: (@Sendable (Progress) -> Void)? = nil) async throws {
+        if let loading {
+            guard loading.choice == choice else {
+                throw HerderError.Local(detail: "Wait for the other Whisper model to finish preparing.")
+            }
+            return try await loading.task.value
         }
+        if loaded?.choice == choice, installed(choice) { return }
+        let wasInstalled = installed(choice)
+        guard wasInstalled || downloadIfMissing else {
+            throw HerderError.Local(detail: "Download \(choice.title) in Dictation Settings first.")
+        }
+        guard !downloadIfMissing || !Dictation.isActive else {
+            throw HerderError.Local(detail: "Finish dictation before downloading another Whisper model.")
+        }
+        loaded = nil
         let task = Task {
-            let wasInstalled = installed
-            let downloaded = wasInstalled ? folder : try await WhisperKit.download(
-                variant: variant, downloadBase: cache, progressCallback: progress)
+            let downloaded = wasInstalled ? choice.folder : try await WhisperKit.download(
+                variant: choice.variant, downloadBase: choice.cache, progressCallback: progress)
             do {
-                model = try await WhisperKit(WhisperKitConfig(
-                    downloadBase: cache, modelFolder: downloaded.path, tokenizerFolder: cache,
+                let model = try await WhisperKit(WhisperKitConfig(
+                    downloadBase: choice.cache, modelFolder: downloaded.path, tokenizerFolder: choice.cache,
                     verbose: false, prewarm: false, load: true, download: false))
-                try Data().write(to: ready, options: .atomic)
+                try Data().write(to: choice.ready, options: .atomic)
+                loaded = (choice, model)
             } catch {
-                model = nil
-                if wasInstalled { try? FileManager.default.removeItem(at: ready) }
+                if wasInstalled { try? FileManager.default.removeItem(at: choice.ready) }
                 throw error
             }
         }
-        loading = task
+        loading = (choice, task)
         defer { loading = nil }
         try await task.value
     }
@@ -121,16 +177,20 @@ enum ComposerWhisper {
                         concurrentWorkerCount: 1, chunkingStrategy: .vad)
     }
 
-    static func transcribe(_ samples: [Float], language: String?, preferred: Set<String> = []) async throws -> String {
+    static func transcribe(_ samples: [Float], language: String?, preferred: Set<String> = [],
+                           choice: Model = .turbo) async throws -> String {
         try Task.checkCancellation()
-        guard let model else {
-            throw HerderError.Local(detail: "Load the Whisper model before transcribing.")
-        }
         let id = UUID()
         let previous = decoding?.task
         let task = Task {
             _ = await previous?.result
             try Task.checkCancellation()
+            try await prepare(choice)
+            try Task.checkCancellation()
+            guard let loaded, loaded.choice == choice else {
+                throw HerderError.Local(detail: "Load \(choice.title) before transcribing.")
+            }
+            let model = loaded.model
             var language = language
             if language == nil, !preferred.isEmpty {
                 if preferred.count == 1 {

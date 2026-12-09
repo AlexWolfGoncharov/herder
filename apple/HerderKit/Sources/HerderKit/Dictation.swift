@@ -20,14 +20,14 @@ final class Dictation {
         var title: String {
             switch self {
             case .apple: "Apple Speech Recognition"
-            case .whisper: "Whisper Large-v3 Turbo"
+            case .whisper: "Whisper"
             }
         }
     }
 
     /// Freeze the engine and language choices for both passes of a recording and its retry.
     typealias Decode = @MainActor ([Float], String?) async throws -> String
-    private typealias Prepare = @MainActor () async throws -> Void
+    typealias Prepare = @MainActor () async throws -> Void
 
     typealias Samples = AsyncStream<[Float]>
     typealias Capture = @MainActor (Samples.Continuation) throws -> (() -> Void)
@@ -54,7 +54,7 @@ final class Dictation {
     private var recentRecording: Recording?
 
     @ObservationIgnored private let authorize: @MainActor () async -> Access
-    @ObservationIgnored private let prepare: @MainActor () async throws -> Void
+    @ObservationIgnored private let prepare: Prepare?
     @ObservationIgnored private let capture: Capture
     @ObservationIgnored private let decode: Decode?
     @ObservationIgnored private var generation: UUID?
@@ -63,7 +63,7 @@ final class Dictation {
     @ObservationIgnored private var stopCapture: (() -> Void)?
     @ObservationIgnored private var forgetTask: Task<Void, Never>?
 
-    init(prepare: @escaping @MainActor () async throws -> Void = { try await ComposerWhisper.prepare() },
+    init(prepare: Prepare? = nil,
          capture: @escaping Capture = Dictation.record,
          decode: Decode? = nil,
          authorize: @escaping @MainActor () async -> Access = Dictation.systemAccess) {
@@ -75,7 +75,7 @@ final class Dictation {
 
     @discardableResult
     func start(language: String? = nil, engine: Engine = .whisper, preferred: Set<String> = [],
-               heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
+               whisperModel: ComposerWhisper.Model = .turbo, heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
         guard generation == nil else { return nil }
         let prepare: Prepare
         let recognize: Decode
@@ -86,9 +86,9 @@ final class Dictation {
                 try await ComposerApple.transcribe(samples, language: language, preferred: preferred)
             }
         case .whisper:
-            prepare = self.prepare
+            prepare = self.prepare ?? { try await ComposerWhisper.prepare(whisperModel) }
             recognize = decode ?? { samples, language in
-                try await ComposerWhisper.transcribe(samples, language: language, preferred: preferred)
+                try await ComposerWhisper.transcribe(samples, language: language, preferred: preferred, choice: whisperModel)
             }
         }
         forgetRecording()

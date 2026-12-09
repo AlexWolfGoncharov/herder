@@ -353,6 +353,18 @@ struct DictationTests {
         #expect(ComposerApple.locale(language: nil, preferred: ["ru", "uk"], current: current, supported: supported) == nil)
     }
 
+    @Test func whisperChoicesKeepSeparateDownloadsAndTheExistingTurboCache() {
+        let models = ComposerWhisper.Model.allCases
+        #expect(models.count == 4)
+        #expect(Set(models.map(\.cache)).count == models.count)
+        #expect(Set(models.map(\.variant)).count == models.count)
+        #expect(ComposerWhisper.Model.turbo.cache.lastPathComponent == "whisperkit")
+        #expect(ComposerWhisper.Model.turbo.ready.lastPathComponent == "turbo-ready")
+        #expect(ComposerWhisper.Model.base.downloadBytes < ComposerWhisper.Model.small.downloadBytes)
+        #expect(ComposerWhisper.Model.small.downloadBytes < ComposerWhisper.Model.turbo.downloadBytes)
+        #expect(ComposerWhisper.Model.turbo.downloadBytes < ComposerWhisper.Model.large.downloadBytes)
+    }
+
     @Test func modelDiskUsageCountsDownloadedFiles() throws {
         let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)

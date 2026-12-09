@@ -47,6 +47,7 @@ struct ComposerBox<Footer: View>: View {
     @AppStorage("dictationLanguage") private var dictationLanguage = ""
     @AppStorage("appleDictationLanguage") private var appleDictationLanguage = ""
     @AppStorage(Dictation.Engine.preferenceKey) private var dictationEngine: Dictation.Engine = Dictation.Engine.defaultEngine
+    @AppStorage(ComposerWhisper.Model.preferenceKey) private var whisperModel: ComposerWhisper.Model = .turbo
     @AppStorage(Dictation.Engine.languagePreferenceKey) private var dictationLanguages = Dictation.Engine.defaultLanguages
     @State private var appleLanguages: Set<String> = []
     @Environment(\.scenePhase) private var scenePhase
@@ -436,7 +437,7 @@ struct ComposerBox<Footer: View>: View {
         let language = activeDictationLanguage
         focus()
         dictatedDraft = nil
-        dictation.start(language: language, engine: engine, preferred: preferredDictationLanguages) { heard in
+        dictation.start(language: language, engine: engine, preferred: preferredDictationLanguages, whisperModel: whisperModel) { heard in
             let prefix = text
             text = Dictation.appending(heard, to: prefix)
             if engine == dictationEngine { dictatedDraft = (prefix, text) }

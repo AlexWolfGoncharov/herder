@@ -3,6 +3,7 @@ import SwiftUI
 // screen: dictation-settings
 struct DictationSettings: View {
     @AppStorage(Dictation.Engine.preferenceKey) private var engine: Dictation.Engine = Dictation.Engine.defaultEngine
+    @AppStorage(ComposerWhisper.Model.preferenceKey) private var whisperModel: ComposerWhisper.Model = .turbo
     @AppStorage(Dictation.Engine.languagePreferenceKey) private var languages = Dictation.Engine.defaultLanguages
     @State private var search = ""
     @State private var appleLanguages: Set<String> = []
@@ -13,6 +14,7 @@ struct DictationSettings: View {
     @State private var busy = false
     @State private var downloadProgress: Double?
     @State private var confirmingRemoval = false
+    @State private var modelToRemove: ComposerWhisper.Model?
     @State private var error: String?
 
     private var selected: Set<String> { Set(languages.split(separator: ",").map(String.init)) }
@@ -26,21 +28,39 @@ struct DictationSettings: View {
                     }
                 }
                 .disabled(busy)
+                if engine == .whisper {
+                    Picker("Model", selection: $whisperModel) {
+                        ForEach(ComposerWhisper.Model.allCases, id: \.self) { model in
+                            Text(model.title).tag(model)
+                        }
+                    }
+                    .disabled(busy)
+                    Text(whisperModel.summary).font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("Uses speech models provided and managed by Apple.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Section("Model Storage") {
                 if engine == .whisper {
                     LabeledContent("On Disk", value: ByteCountFormatter.string(fromByteCount: whisperBytes, countStyle: .file))
-                    LabeledContent("Download Size", value: "About 650 MB")
+                    LabeledContent("Download Size", value: ByteCountFormatter.string(
+                        fromByteCount: whisperModel.downloadBytes, countStyle: .file
+                    ))
                     Button(whisperInstalled ? "Downloaded" : "Download Model") {
+                        let choice = whisperModel
                         run {
-                            try await ComposerWhisper.prepare(downloadIfMissing: true) { progress in
+                            try await ComposerWhisper.prepare(choice, downloadIfMissing: true) { progress in
                                 let fraction = progress.fractionCompleted
                                 Task { @MainActor in if busy { downloadProgress = fraction } }
                             }
                         }
                     }
                     .disabled(busy || whisperInstalled)
-                    Button("Delete Model", role: .destructive) { confirmingRemoval = true }
+                    Button("Delete Model", role: .destructive) {
+                        modelToRemove = whisperModel
+                        confirmingRemoval = true
+                    }
                         .disabled(busy || whisperBytes == 0)
                 } else {
                     LabeledContent("On Disk", value: "Managed by Apple")
@@ -58,7 +78,10 @@ struct DictationSettings: View {
                         }
                     }
                     .disabled(busy || appleLanguages.isEmpty || (!selected.isEmpty && selected.isDisjoint(with: appleLanguages)))
-                    Button("Release Apple Downloads") { confirmingRemoval = true }
+                    Button("Release Apple Downloads") {
+                        modelToRemove = nil
+                        confirmingRemoval = true
+                    }
                         .disabled(busy || appleReserved.isEmpty)
                     Text("macOS manages the size and removal of shared Apple speech models.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -100,10 +123,14 @@ struct DictationSettings: View {
         .formStyle(.grouped)
         .accessibilityIdentifier("dictation-settings")
         .task { await refresh() }
-        .confirmationDialog(engine == .whisper ? "Delete the Whisper model?" : "Release Apple speech models?",
+        .onChange(of: whisperModel) {
+            error = nil
+            refreshWhisper()
+        }
+        .confirmationDialog(modelToRemove.map { "Delete \($0.title)?" } ?? "Release Apple speech models?",
                             isPresented: $confirmingRemoval, titleVisibility: .visible) {
-            if engine == .whisper {
-                Button("Delete Model", role: .destructive) { run { try ComposerWhisper.removeDownload() } }
+            if let choice = modelToRemove {
+                Button("Delete Model", role: .destructive) { run { try ComposerWhisper.removeDownload(choice) } }
             } else {
                 Button("Release Downloads", role: .destructive) {
                     let reserved = appleReserved
@@ -111,17 +138,21 @@ struct DictationSettings: View {
                 }
             }
         } message: {
-            Text(engine == .whisper ? "You can download the model again at any time."
+            Text(modelToRemove != nil ? "You can download this model again at any time."
                  : "macOS frees the shared storage when the models are no longer in use.")
         }
     }
 
     private func refresh() async {
-        whisperInstalled = ComposerWhisper.installed
-        whisperBytes = ComposerWhisper.diskBytes
+        refreshWhisper()
         appleLanguages = await ComposerApple.supportedLanguages()
         appleInstalled = await ComposerApple.installedLanguages()
         appleReserved = await ComposerApple.reservedLanguages()
+    }
+
+    private func refreshWhisper() {
+        whisperInstalled = ComposerWhisper.installed(whisperModel)
+        whisperBytes = ComposerWhisper.diskBytes(whisperModel)
     }
 
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
