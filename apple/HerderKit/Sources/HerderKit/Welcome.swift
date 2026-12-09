@@ -168,6 +168,30 @@ extension WelcomeFlow.Install {
 extension EnvironmentValues {
     /// The device Welcome is on, as it names it ("iPhone"); nil for this one.
     @Entry var welcomeDevice: String?
+    /// The macOS Welcome integration fixture observes rendered controls through this hook.
+    @Entry var onboardingControlFrame: (@MainActor (String, CGRect, (() -> Void)?) -> Void)?
+}
+
+extension View {
+    func onboardingControlFrame(_ id: String, action: (() -> Void)? = nil) -> some View {
+        modifier(OnboardingControlFrame(id: id, action: action))
+    }
+}
+
+private struct OnboardingControlFrame: ViewModifier {
+    let id: String
+    let action: (() -> Void)?
+    @Environment(\.onboardingControlFrame) private var report
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let report {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                report(id, frame, action)
+            }
+        } else {
+            content
+        }
+    }
 }
 
 /// Welcome, on a fleet with no machines: the flow's step, full screen, in place of the fleet.
@@ -334,9 +358,9 @@ struct WelcomeScreen: View {
     private var choices: some View {
         VStack(spacing: Space.p8) {
             WelcomeButton(title: "Get started", wide: true) { flow.begin() }
-                .accessibilityIdentifier("welcome-new")
+                .onboardingButton("welcome-new")
             WelcomeButton(title: "I already use herder", kind: .secondary, wide: true) { existing() }
-                .accessibilityIdentifier("welcome-existing")
+                .onboardingButton("welcome-existing")
             WelcomeButton(title: "Set up from your \(other) nearby", kind: .secondary, wide: true) { flow.findNearby() }
                 .accessibilityIdentifier("welcome-nearby")
             if invite != nil || explore != nil {
@@ -414,6 +438,7 @@ struct WelcomeScreen: View {
                     .focused($naming)
                     .onSubmit { flow.confirmName() }
                     .accessibilityIdentifier("welcome-name")
+                    .onboardingControlFrame("welcome-name")
             }
             .onAppear { naming = true }
             Button("I already have a herder passkey", action: existing)
@@ -684,6 +709,10 @@ struct WelcomeButton: View {
     var wide = false
     let action: () -> Void
     @Environment(\.touchLayout) private var compact
+
+    fileprivate func onboardingButton(_ id: String) -> some View {
+        accessibilityIdentifier(id).onboardingControlFrame(id, action: action)
+    }
 
     var body: some View {
         Button(action: action) {

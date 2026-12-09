@@ -28,6 +28,7 @@ struct SheetScaffold<Content: View, Footer: View>: View {
                 }
                 Spacer(minLength: 0)
                 IconButton(symbol: "xmark", help: "Close") { dismiss() }
+                    .onboardingControlFrame("sheet-close")
                     .keyboardShortcut(.cancelAction)
                     .disabled(busy)
             }

@@ -25,7 +25,7 @@ import Testing
         let shown = try await Shown(FleetView(fleet: try emptyFleet()))
         defer { shown.close() }
         try await shown.press("welcome-new")
-        #expect(await shown.waits { shown.element("welcome-name", in: shown.window) != nil },
+        #expect(await shown.waits { shown.hasControl("welcome-name") },
                 "Get started did not ask for the name")
         #expect(shown.window.attachedSheet == nil)
     }
@@ -39,14 +39,16 @@ import Testing
         let shown = try await Shown(FleetView(fleet: try emptyFleet()))
         defer { shown.close() }
         try await shown.press("welcome-existing")
-        let addMachine = try await shown.sheet()
+        _ = try await shown.sheet()
+        shown.forgetCloseButton()
         let kept = Clipboard.string
         defer { Clipboard.string = kept }
         Clipboard.string = fleetLinkToString(link: link)
-        #expect(await shown.waits { shown.window.attachedSheet.map { $0 !== addMachine } ?? false },
-                "the copied link did not open Join")
+        // SwiftUI can swap the contents without replacing the AppKit sheet window.
+        try #require(await shown.waits { shown.hasControl("join-progress") },
+                     "the copied link did not open Join")
         let join = try await shown.sheet()
-        try shown.expectLaidOut(join, containing: nil)
+        try shown.expectLaidOut(join, containing: "join-progress")
         try shown.shoot(join, named: "mac-welcome-join.png")
     }
 
@@ -57,12 +59,21 @@ import Testing
 
 /// A view in a titled window on screen, as the app's.
 @MainActor private final class Shown {
+    private final class Frames {
+        var controls: [String: (frame: CGRect, action: (() -> Void)?)] = [:]
+    }
+
     let window: NSWindow
     let host: NSView
+    private let frames: Frames
 
     init(_ view: some View) async throws {
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: view.preferredColorScheme(.dark))
+        let frames = Frames()
+        let host = NSHostingView(rootView: view.preferredColorScheme(.dark)
+            .environment(\.onboardingControlFrame) { id, frame, action in
+                frames.controls[id] = (frame, action)
+            })
         let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1100, height: 760),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable],
                               backing: .buffered, defer: false)
@@ -72,12 +83,14 @@ import Testing
         window.makeKeyAndOrderFront(nil)
         self.window = window
         self.host = host
-        #expect(await waits { self.element("welcome-existing", in: window) != nil }, "no Welcome")
+        self.frames = frames
+        #expect(await waits { self.hasControl("welcome-existing") }, "no Welcome")
     }
 
     func close() {
         if let sheet = window.attachedSheet { window.endSheet(sheet) }
         window.orderOut(nil)
+        frames.controls.removeAll()
     }
 
     /// Runs the main run loop until `condition` holds, for up to `seconds`: a sheet comes up
@@ -100,8 +113,11 @@ import Testing
     }
 
     func press(_ identifier: String) async throws {
-        let button = try #require(element(identifier, in: window), "no \(identifier)")
-        #expect(button.accessibilityPerformPress(), "\(identifier) did not press")
+        try #require(await waits { self.hasControl(identifier) }, "no \(identifier)")
+        // Exercise the rendered button’s action directly. SwiftUI does not expose these
+        // buttons through the in-process accessibility protocol on the runner.
+        let action = try #require(frames.controls[identifier]?.action, "no action for \(identifier)")
+        action()
     }
 
     /// The window's sheet, once it is up.
@@ -122,9 +138,9 @@ import Testing
         #expect(content.bounds.width >= 400 && content.bounds.height >= 240, "its content is \(content.bounds.size)")
         #expect(size.height <= window.frame.height + 1, "the sheet is \(size), taller than the window")
         if let identifier {
-            #expect(element(identifier, in: content) != nil, "the sheet shows no \(identifier)")
+            #expect(hasControl(identifier), "the sheet shows no \(identifier)")
         }
-        #expect(element("Close", in: content, label: true) != nil, "the sheet shows no Close button")
+        #expect(hasControl("sheet-close"), "the sheet shows no Close button")
     }
 
     /// Draws the window with `sheet` over it, as the Mac shows it, below the title bar.
@@ -155,20 +171,10 @@ import Testing
         return image
     }
 
-    func element(_ identifier: String, in window: NSWindow) -> NSAccessibilityProtocol? {
-        window.contentView.flatMap { element(identifier, in: $0) }
-    }
+    func forgetCloseButton() { frames.controls["sheet-close"] = nil }
 
-    /// The accessibility element with `identifier`, or with that label, in `root`'s tree.
-    func element(_ identifier: String, in root: Any, label: Bool = false, depth: Int = 0) -> NSAccessibilityProtocol? {
-        guard depth < 60, let node = root as? NSAccessibilityProtocol else { return nil }
-        if node.accessibilityIdentifier() == identifier || (label && node.accessibilityLabel() == identifier) {
-            return node
-        }
-        for child in node.accessibilityChildren() ?? [] {
-            if let found = element(identifier, in: child, label: label, depth: depth + 1) { return found }
-        }
-        return nil
+    func hasControl(_ identifier: String) -> Bool {
+        frames.controls[identifier].map { !$0.frame.isEmpty } ?? false
     }
 }
 #endif
