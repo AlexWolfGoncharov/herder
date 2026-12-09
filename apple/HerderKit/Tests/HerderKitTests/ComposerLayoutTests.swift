@@ -30,9 +30,9 @@ import Testing
             let what = "\(width.name), \(text.isEmpty ? "empty" : "text"), \(running ? "running" : "idle")"
             // Attach leads the row; nothing of the row sits left of it.
             #expect(attach.maxX <= model.minX, "\(what): attach \(attach) is not left of the model menu \(model)")
-            #expect(frames.filter { $0.key != "attach" }.values.allSatisfy { $0.minX >= attach.maxX - 0.5 },
+            #expect(frames.filter { $0.key != "attach" && $0.key != "dictation-language" }.values.allSatisfy { $0.minX >= attach.maxX - 0.5 },
                     "\(what): a control sits left of attach in \(frames)")
-            #expect(language.maxX <= mic.minX)
+            #expect(language.minY >= mic.maxY, "\(what): the language picker is outside the footer")
             #expect(language.width >= width.hit && language.height >= width.hit)
             // The mic is Send's neighbour, on the far side of the row from attach.
             #expect(mic.maxX <= sendButton.minX && sendButton.minX - mic.maxX < 12,

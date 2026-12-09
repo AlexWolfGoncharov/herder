@@ -214,6 +214,45 @@ struct DictationTests {
         await next.value
     }
 
+    @Test func microphoneShowsAChangingPreviewAndOnlyCommitsTheFinalText() async throws {
+        let (started, ready) = AsyncStream<Void>.makeStream()
+        var input: Dictation.Samples.Continuation?
+        var calls = 0
+        var committed: [String] = []
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            input = audio
+            ready.yield(())
+            return {}
+        }, decode: { _, language in
+            #expect(language == nil)
+            calls += 1
+            switch calls {
+            case 1: return "Запусти"
+            case 2: return "Запусти тест"
+            default: return "Запусти тесты."
+            }
+        }, authorize: { .granted })
+        let recording = try #require(dictation.start { committed.append($0) })
+        for await _ in started { break }
+        let audio = try #require(input)
+        audio.yield(Array(repeating: 0.1, count: 16_000))
+        for _ in 0..<100 where dictation.partial != "Запусти" { await Task.yield() }
+        #expect(dictation.partial == "Запусти")
+        #expect(dictation.waveform.contains { $0 > 0 })
+        #expect(committed.isEmpty)
+
+        audio.yield(Array(repeating: 0.1, count: 32_000))
+        for _ in 0..<100 where dictation.partial != "Запусти тест" { await Task.yield() }
+        #expect(dictation.partial == "Запусти тест")
+        #expect(committed.isEmpty)
+
+        dictation.stop()
+        await recording.value
+        #expect(committed == ["Запусти тесты."])
+        #expect(dictation.partial.isEmpty)
+        #expect(dictation.waveform.isEmpty)
+    }
+
     @Test func retryUsesTheSameRecordingWithAnExplicitLanguage() async throws {
         let (recording, ready) = AsyncStream<Void>.makeStream()
         let samples = Array(repeating: Float(0.1), count: 8_000)

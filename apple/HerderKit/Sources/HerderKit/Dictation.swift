@@ -4,7 +4,7 @@ import Observation
 import Speech
 @preconcurrency import WhisperKit
 
-/// One recording and one final transcript for the composer's current draft.
+/// A live transcription preview and one final insertion for the current draft.
 @MainActor
 @Observable
 final class Dictation {
@@ -19,11 +19,14 @@ final class Dictation {
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     private static let sampleRate = 16_000
     private static let maximumSamples = 120 * sampleRate
+    private static let waveformBars = 16
     private static weak var active: Dictation?
 
     private(set) var listening = false
     private(set) var preparingModel = false
     private(set) var transcribing = false
+    private(set) var waveform: [Float] = []
+    private(set) var partial = ""
     private(set) var error: String?
     var canRetry: Bool { recentSamples != nil }
 
@@ -35,6 +38,7 @@ final class Dictation {
     @ObservationIgnored private let decode: @MainActor ([Float], String?) async throws -> String
     @ObservationIgnored private var generation: UUID?
     @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var previewJob: Task<Void, Never>?
     @ObservationIgnored private var stopCapture: (() -> Void)?
     @ObservationIgnored private var forgetTask: Task<Void, Never>?
 
@@ -112,19 +116,42 @@ final class Dictation {
                 audio.finish()
             }
 
+            waveform = Array(repeating: 0, count: Self.waveformBars)
             var samples: [Float] = []
+            var lastPreview = 0
+            var lastMeter = 0
             for await chunk in stream {
+                guard generation == id else { return }
                 let remaining = Self.maximumSamples - samples.count
                 samples.append(contentsOf: chunk.prefix(remaining))
                 if samples.count == Self.maximumSamples {
                     stop()
                     break
                 }
+                if listening, samples.count - lastMeter >= Self.sampleRate / 20 {
+                    let recent = samples.suffix(samples.count - lastMeter)
+                    let rms = (recent.reduce(Float.zero) { $0 + $1 * $1 } / Float(recent.count)).squareRoot()
+                    waveform = Array(waveform.dropFirst()) + [min(1, rms * 10)]
+                    lastMeter = samples.count
+                }
+                // Whisper revises the current draft hypothesis as more audio arrives. Keep at
+                // most one preview in flight so inference never blocks microphone collection.
+                let interval = lastPreview == 0 ? Self.sampleRate : 2 * Self.sampleRate
+                if listening, previewJob == nil, samples.count - lastPreview >= interval,
+                   Self.hasSpeech(Array(samples.suffix(2 * Self.sampleRate))) {
+                    lastPreview = samples.count
+                    previewJob = Task { [weak self, samples] in
+                        guard let self else { return }
+                        await preview(samples, id: id, language: language)
+                    }
+                }
             }
             guard generation == id else { return }
             stop()
-            guard samples.count >= Self.sampleRate / 4,
-                  EnergyVAD(energyThreshold: 0.003).voiceActivity(in: samples).contains(true) else {
+            previewJob?.cancel()
+            await previewJob?.value
+            guard generation == id else { return }
+            guard samples.count >= Self.sampleRate / 4, Self.hasSpeech(samples) else {
                 error = "No speech heard. Try a slightly longer phrase."
                 return
             }
@@ -138,6 +165,18 @@ final class Dictation {
             let action = preparingModel ? "The speech model could not be prepared" : "Dictation failed"
             self.error = "\(action): \(error.localizedDescription)"
         }
+    }
+
+    private static func hasSpeech(_ samples: [Float]) -> Bool {
+        EnergyVAD(energyThreshold: 0.003).voiceActivity(in: samples).contains(true)
+    }
+
+    private func preview(_ samples: [Float], id: UUID, language: String?) async {
+        defer { if generation == id { previewJob = nil } }
+        guard generation == id, listening, !Task.isCancelled else { return }
+        let words = try? await decode(samples, language).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard generation == id, listening, !Task.isCancelled, let words, !words.isEmpty else { return }
+        partial = words
     }
 
     private func deliver(_ samples: [Float], id: UUID, language: String?,
@@ -173,6 +212,7 @@ final class Dictation {
             return
         }
         listening = false
+        waveform = []
         transcribing = true
         stopCapture = nil
         close()
@@ -186,6 +226,10 @@ final class Dictation {
 
     private func reset() {
         generation = nil
+        previewJob?.cancel()
+        previewJob = nil
+        waveform = []
+        partial = ""
         stopCapture?()
         stopCapture = nil
         job = nil

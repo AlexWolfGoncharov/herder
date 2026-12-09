@@ -104,6 +104,15 @@ struct ComposerBox<Footer: View>: View {
                     .padding(.bottom, Space.p4)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 #endif
+                if !dictation.partial.isEmpty {
+                    Text(dictation.partial)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(4).truncationMode(.head)
+                        .padding(.horizontal, compact ? Space.p12 : Space.p16)
+                        .padding(.bottom, Space.p4)
+                        .accessibilityLabel("Live dictation: \(dictation.partial)")
+                }
                 // The permission menu keeps its label on every width; the model's name truncates
                 // instead.
                 toolbar
@@ -127,7 +136,12 @@ struct ComposerBox<Footer: View>: View {
                 return true
             }
             // Where it runs, as plain text under the box, lined up with the prompt's text.
-            HStack(spacing: compact ? Space.p12 : Space.p16) { footer }
+            HStack(spacing: compact ? Space.p12 : Space.p16) {
+                HStack(spacing: compact ? Space.p12 : Space.p16) { footer }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !dictation.waveform.isEmpty { dictationWaveform }
+                dictationLanguageMenu.composerControl("dictation-language")
+            }
                 .font(Theme.meta)
                 .foregroundStyle(Theme.tertiary)
                 // One line on a phone too: what does not fit truncates rather than wrapping.
@@ -221,7 +235,6 @@ struct ComposerBox<Footer: View>: View {
                 } icon: { ProgressView().controlSize(.mini) }
                     .font(Theme.meta).foregroundStyle(Theme.tertiary).lineLimit(1)
             }
-            dictationLanguageMenu.composerControl("dictation-language")
             DictationButton(listening: dictation.listening, action: toggleDictation)
                 .disabled(dictation.transcribing)
                 .composerControl("dictate")
@@ -234,6 +247,19 @@ struct ComposerBox<Footer: View>: View {
                     .composerControl("send")
             }
         }
+    }
+
+    private var dictationWaveform: some View {
+        let levels = dictation.waveform
+        return HStack(spacing: 2) {
+            ForEach(levels.indices, id: \.self) { index in
+                Capsule()
+                    .frame(width: 2, height: 2 + 14 * CGFloat(levels[index]))
+            }
+        }
+        .foregroundStyle(Theme.secondary)
+        .frame(height: 16)
+        .accessibilityLabel("Microphone signal")
     }
 
     private var dictationLanguageMenu: some View {
@@ -249,8 +275,8 @@ struct ComposerBox<Footer: View>: View {
                 Button("Retry Last Dictation", action: retryDictation)
             }
         } label: {
-            SwiftUI.Image(systemName: "chevron.down")
-                .font(.caption2)
+            SwiftUI.Image(systemName: "globe")
+                .font(.caption)
                 .foregroundStyle(Theme.secondary)
                 .frame(minWidth: ControlHeight.md, minHeight: ControlHeight.md)
                 .hitTarget()
