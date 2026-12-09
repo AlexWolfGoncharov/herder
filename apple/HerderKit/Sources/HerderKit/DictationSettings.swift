@@ -2,7 +2,7 @@ import SwiftUI
 
 // screen: dictation-settings
 struct DictationSettings: View {
-    @AppStorage(Dictation.Engine.preferenceKey) private var engine: Dictation.Engine = .whisper
+    @AppStorage(Dictation.Engine.preferenceKey) private var engine: Dictation.Engine = Dictation.Engine.defaultEngine
     @AppStorage(Dictation.Engine.languagePreferenceKey) private var languages = Dictation.Engine.defaultLanguages
     @State private var search = ""
     @State private var appleLanguages: Set<String> = []

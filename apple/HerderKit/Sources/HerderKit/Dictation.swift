@@ -14,7 +14,8 @@ final class Dictation {
         case apple, whisper
         static let preferenceKey = "dictationEngine"
         static let languagePreferenceKey = "dictationPreferredLanguages"
-        static let defaultLanguages = "en,ru,uk"
+        static let defaultEngine: Self = .apple
+        static let defaultLanguages = ""
 
         var title: String {
             switch self {

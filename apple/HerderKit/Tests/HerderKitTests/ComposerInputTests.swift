@@ -338,6 +338,11 @@ struct DictationTests {
         #expect(result.tokens == [1, 4])
     }
 
+    @Test func existingInstallationsKeepAppleAndTheirSystemLanguage() {
+        #expect(Dictation.Engine.defaultEngine == .apple)
+        #expect(Dictation.Engine.defaultLanguages.isEmpty)
+    }
+
     @Test func applePrefersTheSystemVariantAndRespectsExplicitLanguage() {
         let supported = ["en_US", "en_GB", "fr_FR"].map { Locale(identifier: $0) }
         let current = Locale(identifier: "en_GB")

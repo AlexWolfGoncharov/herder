@@ -46,7 +46,7 @@ struct ComposerBox<Footer: View>: View {
     @State private var dictatedDraft: (prefix: String, result: String)?
     @AppStorage("dictationLanguage") private var dictationLanguage = ""
     @AppStorage("appleDictationLanguage") private var appleDictationLanguage = ""
-    @AppStorage(Dictation.Engine.preferenceKey) private var dictationEngine: Dictation.Engine = .whisper
+    @AppStorage(Dictation.Engine.preferenceKey) private var dictationEngine: Dictation.Engine = Dictation.Engine.defaultEngine
     @AppStorage(Dictation.Engine.languagePreferenceKey) private var dictationLanguages = Dictation.Engine.defaultLanguages
     @State private var appleLanguages: Set<String> = []
     @Environment(\.scenePhase) private var scenePhase
