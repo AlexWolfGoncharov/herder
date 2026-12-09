@@ -119,8 +119,6 @@ struct ComposerBox<Footer: View>: View {
                         .padding(.bottom, Space.p4)
                         .accessibilityLabel("Live dictation: \(dictation.partial)")
                 }
-                // The permission menu keeps its label on every width; the model's name truncates
-                // instead.
                 toolbar
                 .padding(.horizontal, Space.p8)
                 .padding(.bottom, Space.p8)
@@ -144,7 +142,7 @@ struct ComposerBox<Footer: View>: View {
             // Where it runs, as plain text under the box, lined up with the prompt's text.
             HStack(spacing: compact ? Space.p12 : Space.p16) {
                 HStack(spacing: compact ? Space.p12 : Space.p16) { footer }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if !dictation.waveform.isEmpty { dictationWaveform }
                 dictationLanguageMenu.composerControl("dictation-language")
             }
@@ -244,7 +242,10 @@ struct ComposerBox<Footer: View>: View {
             } label: {
                 MenuLabel(symbol: mode == .fullAccess ? "lock.open" : "lock", text: mode?.label ?? "Permissions")
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            // Keep the permission label on the Mac. At large phone text sizes it must yield
+            // space to the microphone and Send or Interrupt, which keep their touch targets.
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .fixedSize(horizontal: !compact, vertical: true)
             Spacer(minLength: Space.p8)
             if let problem = imageError ?? dictation.error {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
