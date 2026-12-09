@@ -373,9 +373,9 @@ struct ComposerBox<Footer: View>: View {
         return true
     }
 
-    /// Sends the prompt; while the skill picker is open, Return chooses its first skill instead.
+    /// Return finishes dictation, picks a skill, or sends the draft.
     private func submit() {
-        guard !dictation.listening, !dictation.transcribing else { return }
+        if dictation.interceptSubmit() { return }
         if completeMention() { return }
         dictation.cancel()
         dictatedDraft = nil

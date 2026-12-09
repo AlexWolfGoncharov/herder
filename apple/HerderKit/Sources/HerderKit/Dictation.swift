@@ -204,6 +204,15 @@ final class Dictation {
         recentSamples = nil
     }
 
+    /// Return finishes dictation. Sending waits for a separate press after the draft is ready.
+    func interceptSubmit() -> Bool {
+        if listening {
+            stop()
+            return true
+        }
+        return transcribing
+    }
+
     /// While recording, finish and decode. While preparing, cancel the start.
     func stop() {
         guard listening else { return }

@@ -214,6 +214,35 @@ struct DictationTests {
         await next.value
     }
 
+    @Test func returnStopsRecordingAndWaitsForTheDraftBeforeSending() async throws {
+        let (started, ready) = AsyncStream<Void>.makeStream()
+        let (decoding, beganDecoding) = AsyncStream<Void>.makeStream()
+        var finish: CheckedContinuation<String, Never>?
+        var draft = ""
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            audio.yield(Array(repeating: 0.1, count: 8_000))
+            ready.yield(())
+            return {}
+        }, decode: { _, _ in
+            await withCheckedContinuation {
+                finish = $0
+                beganDecoding.yield(())
+            }
+        }, authorize: { .granted })
+        let recording = try #require(dictation.start { draft = $0 })
+        for await _ in started { break }
+        #expect(dictation.interceptSubmit())
+        #expect(!dictation.listening)
+
+        for await _ in decoding { break }
+        #expect(dictation.interceptSubmit())
+        #expect(draft.isEmpty)
+        try #require(finish).resume(returning: "Проверь тесты.")
+        await recording.value
+        #expect(draft == "Проверь тесты.")
+        #expect(!dictation.interceptSubmit())
+    }
+
     @Test func microphoneShowsAChangingPreviewAndOnlyCommitsTheFinalText() async throws {
         let (started, ready) = AsyncStream<Void>.makeStream()
         var input: Dictation.Samples.Continuation?
