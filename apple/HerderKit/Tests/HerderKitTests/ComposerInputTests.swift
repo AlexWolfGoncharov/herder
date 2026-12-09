@@ -121,25 +121,157 @@ struct PromptEditorTests {
 #endif
 
 @MainActor
+@Suite(.serialized)
 struct DictationTests {
     @Test func deniedMicrophoneSaysWhereToAllowIt() async {
-        let dictation = Dictation { .microphoneDenied }
-        await dictation.start { _ in }
+        let dictation = Dictation(authorize: { .microphoneDenied })
+        await dictation.start { _ in }?.value
         #expect(!dictation.listening)
-        #expect(dictation.error?.contains("Microphone") == true)
+        #expect(dictation.error?.localizedCaseInsensitiveContains("microphone") == true)
     }
 
     @Test func stoppingWhileGettingReadyCancelsTheStart() async {
-        final class Box: @unchecked Sendable { var dictation: Dictation? }
-        let box = Box()
-        let dictation = Dictation {
-            await MainActor.run { box.dictation?.stop() }
+        var stop: (() -> Void)?
+        let dictation = Dictation(prepare: { Issue.record("Started preparing after cancellation") }, authorize: {
+            stop?()
             return .granted
-        }
-        box.dictation = dictation
-        await dictation.start { _ in }
+        })
+        stop = { [weak dictation] in dictation?.stop() }
+        await dictation.start { _ in Issue.record("Unexpected transcript") }?.value
         #expect(!dictation.listening)
         #expect(dictation.error == nil)
+    }
+
+    @Test func onlyFinalWordsAppendToTheLatestDraft() async throws {
+        let (recording, ready) = AsyncStream<Void>.makeStream()
+        var draft = "First line"
+        var received = 0
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            audio.yield(Array(repeating: 0.1, count: 8_000))
+            ready.yield(())
+            return {}
+        }, decode: { samples, language in
+            #expect(samples.count == 8_000)
+            #expect(language == "uk")
+            return "  Привіт!  "
+        }, authorize: { .granted })
+        let task = try #require(dictation.start(language: "uk") {
+            received += 1
+            draft = Dictation.appending($0, to: draft)
+        })
+        for await _ in recording { break }
+        #expect(dictation.listening)
+        #expect(received == 0)
+        draft += "\nNew edit"
+        dictation.stop()
+        await task.value
+        #expect(draft == "First line\nNew edit Привіт!")
+        #expect(received == 1)
+        #expect(!dictation.transcribing)
+        #expect(Dictation.appending("Привет", to: "draft\n") == "draft\nПривет")
+    }
+
+    @Test func silenceDoesNotChangeTheDraft() async throws {
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            audio.yield(Array(repeating: 0, count: 8_000))
+            audio.finish()
+            return {}
+        }, decode: { _, _ in
+            Issue.record("Sent silence to the decoder")
+            return "Unexpected text"
+        }, authorize: { .granted })
+        let task = try #require(dictation.start { _ in Issue.record("Applied a silent transcript") })
+        await task.value
+        #expect(dictation.error == "No speech heard. Try a slightly longer phrase.")
+        #expect(!dictation.listening)
+    }
+
+    @Test func cancelledInferenceCannotWriteIntoTheNextDraft() async throws {
+        let (recording, ready) = AsyncStream<Void>.makeStream()
+        let (inference, started) = AsyncStream<Void>.makeStream()
+        var finish: CheckedContinuation<String, Never>?
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            audio.yield(Array(repeating: 0.1, count: 8_000))
+            ready.yield(())
+            return {}
+        }, decode: { _, language in
+            #expect(language == nil)
+            return await withCheckedContinuation {
+                finish = $0
+                started.yield(())
+            }
+        }, authorize: { .granted })
+        let stale = try #require(dictation.start { _ in Issue.record("Applied a cancelled transcript") })
+        for await _ in recording { break }
+        dictation.stop()
+        for await _ in inference { break }
+        dictation.cancel()
+        let next = try #require(dictation.start { _ in Issue.record("Unexpected transcript") })
+        try #require(finish).resume(returning: "Привет")
+        await stale.value
+        #expect(dictation.listening)
+        dictation.cancel()
+        await next.value
+    }
+
+    @Test func retryUsesTheSameRecordingWithAnExplicitLanguage() async throws {
+        let (recording, ready) = AsyncStream<Void>.makeStream()
+        let samples = Array(repeating: Float(0.1), count: 8_000)
+        var captures = 0
+        var results: [String] = []
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            captures += 1
+            audio.yield(samples)
+            ready.yield(())
+            return {}
+        }, decode: { audio, language in
+            #expect(audio == samples)
+            return language == "ru" ? "Запусти тесты" : "Запустіть тести"
+        }, authorize: { .granted })
+        let initial = try #require(dictation.start { results.append($0) })
+        for await _ in recording { break }
+        dictation.stop()
+        await initial.value
+        #expect(dictation.canRetry)
+
+        let retry = try #require(dictation.retry(language: "ru") { results.append($0) })
+        await retry.value
+        #expect(captures == 1)
+        #expect(results == ["Запустіть тести", "Запусти тесты"])
+        dictation.cancel()
+        #expect(!dictation.canRetry)
+    }
+
+    @Test func nearSilenceDoesNotReachTheRecognizer() async throws {
+        let (recording, ready) = AsyncStream<Void>.makeStream()
+        let dictation = Dictation(prepare: {}, capture: { audio in
+            audio.yield(Array(repeating: 0.0001, count: 8_000))
+            ready.yield(())
+            return {}
+        }, decode: { _, _ in
+            Issue.record("Attempted to transcribe silence")
+            return "you"
+        }, authorize: { .granted })
+        let task = try #require(dictation.start { _ in Issue.record("Unexpected transcript") })
+        for await _ in recording { break }
+        dictation.stop()
+        await task.value
+        #expect(dictation.error?.contains("No speech heard") == true)
+        #expect(!dictation.canRetry)
+    }
+
+    @Test func whisperTranscribesInTheSelectedOrDetectedLanguage() {
+        let automatic = ComposerWhisper.options(language: nil)
+        #expect(automatic.task == .transcribe)
+        #expect(automatic.detectLanguage)
+        #expect(automatic.language == nil)
+        for code in ["ru", "uk", "en"] {
+            #expect(Dictation.languages.contains(code))
+            let options = ComposerWhisper.options(language: code)
+            #expect(options.task == .transcribe)
+            #expect(!options.detectLanguage)
+            #expect(options.language == code)
+        }
     }
 
     /// Without these the system refuses the microphone without asking.

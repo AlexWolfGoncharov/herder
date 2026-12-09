@@ -2,135 +2,263 @@ import AVFoundation
 import Herder
 import Observation
 import Speech
+@preconcurrency import WhisperKit
 
-/// Speech to text on this device: Apple's speech model, transcribing the microphone live into
-/// the composer. It runs whether or not system Dictation is on; the first use per language
-/// downloads the model. Whatever stops it from listening shows as `error`.
+/// One recording and one final transcript for the composer's current draft.
 @MainActor
 @Observable
 final class Dictation {
-    /// What the user has allowed.
     enum Access: Sendable { case granted, microphoneDenied }
 
-    private(set) var listening = false
-    /// The speech model for this language is downloading, before the first listen.
-    private(set) var downloading = false
-    private(set) var error: String?
-    @ObservationIgnored private let authorize: @Sendable () async -> Access
-    @ObservationIgnored private let engine = AVAudioEngine()
-    @ObservationIgnored private var analyzer: SpeechAnalyzer?
-    @ObservationIgnored private var audio: AsyncStream<AnalyzerInput>.Continuation?
-    @ObservationIgnored private var results: Task<Void, Never>?
+    typealias Samples = AsyncStream<[Float]>
+    typealias Capture = @MainActor (Samples.Continuation) throws -> (() -> Void)
 
-    init(authorize: @escaping @Sendable () async -> Access = Dictation.systemAccess) {
+    static let languages = Constants.languageCodes
+    static let languageNames: [(code: String, name: String)] = languages
+        .map { (code: $0, name: Locale.current.localizedString(forLanguageCode: $0) ?? $0) }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    private static let sampleRate = 16_000
+    private static let maximumSamples = 120 * sampleRate
+    private static weak var active: Dictation?
+
+    private(set) var listening = false
+    private(set) var preparingModel = false
+    private(set) var transcribing = false
+    private(set) var error: String?
+    var canRetry: Bool { recentSamples != nil }
+
+    private var recentSamples: [Float]?
+
+    @ObservationIgnored private let authorize: @MainActor () async -> Access
+    @ObservationIgnored private let prepare: @MainActor () async throws -> Void
+    @ObservationIgnored private let capture: Capture
+    @ObservationIgnored private let decode: @MainActor ([Float], String?) async throws -> String
+    @ObservationIgnored private var generation: UUID?
+    @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var stopCapture: (() -> Void)?
+    @ObservationIgnored private var forgetTask: Task<Void, Never>?
+
+    init(prepare: @escaping @MainActor () async throws -> Void = { try await ComposerWhisper.prepare() },
+         capture: @escaping Capture = Dictation.record,
+         decode: @escaping @MainActor ([Float], String?) async throws -> String = ComposerWhisper.transcribe,
+         authorize: @escaping @MainActor () async -> Access = Dictation.systemAccess) {
         self.authorize = authorize
+        self.prepare = prepare
+        self.capture = capture
+        self.decode = decode
     }
 
-    /// Starts listening; `heard` gets the whole transcript so far, each time it changes.
-    /// `stop()` while it is still getting ready cancels the start.
-    func start(heard: @escaping @MainActor (String) -> Void) async {
-        guard !listening else { return }
+    @discardableResult
+    func start(language: String? = nil, heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
+        guard generation == nil else { return nil }
+        forgetRecording()
+        let id = begin()
         listening = true
+        let job = Task { [weak self] in
+            guard let self else { return }
+            await run(id: id, language: language, heard: heard)
+        }
+        self.job = job
+        return job
+    }
+
+    private func begin() -> UUID {
+        Self.active?.cancel()
+        Self.active = self
+        let id = UUID()
+        generation = id
         error = nil
-        let access = await authorize()
-        guard listening else { return }
-        guard access == .granted else {
-            return fail("Allow herder the Microphone in System Settings › Privacy & Security.")
-        }
-        guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) else {
-            return fail("Speech recognition is not available for this language.")
-        }
-        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
-        do {
-            if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                downloading = true
-                defer { downloading = false }
-                try await install.downloadAndInstall()
+        return id
+    }
+
+    /// Re-decode the recent audio without reopening the microphone.
+    @discardableResult
+    func retry(language: String, heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
+        guard generation == nil, let recentSamples else { return nil }
+        let id = begin()
+        transcribing = true
+        let job = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == id { reset() } }
+            do {
+                try await deliver(recentSamples, id: id, language: language, heard: heard)
+            } catch {
+                if generation == id { self.error = "Dictation failed: \(error.localizedDescription)" }
             }
-        } catch {
-            return fail("The speech model did not download: \(error.localizedDescription)")
         }
-        let input = engine.inputNode
-        let microphone = input.outputFormat(forBus: 0)
-        guard listening else { return }
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber], considering: microphone),
-              let converter = AVAudioConverter(from: microphone, to: format) else {
-            return fail("The microphone's audio cannot be transcribed.")
-        }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (stream, audio) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        do {
-            try await analyzer.start(inputSequence: stream)
-        } catch {
-            return fail("Dictation did not start: \(error.localizedDescription)")
-        }
-        guard listening else {
-            await analyzer.cancelAndFinishNow()
+        self.job = job
+        return job
+    }
+
+    private func run(id: UUID, language: String?, heard: @MainActor (String) -> Void) async {
+        defer { if generation == id { reset() } }
+        guard generation == id else { return }
+        guard await authorize() == .granted else {
+            if generation == id { error = "Allow microphone access for herder in Settings." }
             return
         }
-        // The tap runs on the audio thread, so it is `@Sendable`, not the main actor's; only it
-        // uses the converter.
-        nonisolated(unsafe) let convert = converter
-        input.installTap(onBus: 0, bufferSize: 1024, format: microphone) { @Sendable buffer, _ in
-            if let converted = Self.convert(buffer, with: convert) { audio.yield(AnalyzerInput(buffer: converted)) }
-        }
-        engine.prepare()
+        guard generation == id else { return }
+
         do {
+            preparingModel = true
+            try await prepare()
+            guard generation == id else { return }
+            preparingModel = false
+
+            let (stream, audio) = Samples.makeStream()
+            let close = try capture(audio)
+            stopCapture = {
+                close()
+                audio.finish()
+            }
+
+            var samples: [Float] = []
+            for await chunk in stream {
+                let remaining = Self.maximumSamples - samples.count
+                samples.append(contentsOf: chunk.prefix(remaining))
+                if samples.count == Self.maximumSamples {
+                    stop()
+                    break
+                }
+            }
+            guard generation == id else { return }
+            stop()
+            guard samples.count >= Self.sampleRate / 4,
+                  EnergyVAD(energyThreshold: 0.003).voiceActivity(in: samples).contains(true) else {
+                error = "No speech heard. Try a slightly longer phrase."
+                return
+            }
+
+            try await deliver(samples, id: id, language: language) { words in
+                rememberRecording(samples)
+                heard(words)
+            }
+        } catch {
+            guard generation == id else { return }
+            let action = preparingModel ? "The speech model could not be prepared" : "Dictation failed"
+            self.error = "\(action): \(error.localizedDescription)"
+        }
+    }
+
+    private func deliver(_ samples: [Float], id: UUID, language: String?,
+                         heard: @MainActor (String) -> Void) async throws {
+        let words = try await decode(samples, language).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard generation == id else { return }
+        if words.isEmpty {
+            error = "No speech heard."
+        } else {
+            heard(words)
+        }
+    }
+
+    private func rememberRecording(_ samples: [Float]) {
+        recentSamples = samples
+        forgetTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            self?.forgetRecording()
+        }
+    }
+
+    func forgetRecording() {
+        forgetTask?.cancel()
+        forgetTask = nil
+        recentSamples = nil
+    }
+
+    /// While recording, finish and decode. While preparing, cancel the start.
+    func stop() {
+        guard listening else { return }
+        guard let close = stopCapture else {
+            cancel()
+            return
+        }
+        listening = false
+        transcribing = true
+        stopCapture = nil
+        close()
+    }
+
+    func cancel() {
+        job?.cancel()
+        forgetRecording()
+        reset()
+    }
+
+    private func reset() {
+        generation = nil
+        stopCapture?()
+        stopCapture = nil
+        job = nil
+        listening = false
+        preparingModel = false
+        transcribing = false
+        if Self.active === self { Self.active = nil }
+    }
+
+    static func appending(_ words: String, to draft: String) -> String {
+        let separator = draft.last?.isWhitespace == false ? " " : ""
+        return draft + separator + words
+    }
+
+    private static func record(_ audio: Samples.Continuation) throws -> (() -> Void) {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        let previous = (session.category, session.mode, session.categoryOptions)
+        var activated = false
+        func restoreSession() {
+            if activated { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+            try? session.setCategory(previous.0, mode: previous.1, options: previous.2)
+        }
+        #endif
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        var tapped = false
+        do {
+            #if os(iOS)
+            try session.setCategory(.record, mode: .default, options: [])
+            try session.setActive(true)
+            activated = true
+            #endif
+            let microphone = input.outputFormat(forBus: 0)
+            guard microphone.sampleRate > 0, microphone.channelCount > 0,
+                  let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
+                                             channels: 1, interleaved: false),
+                  let converter = AVAudioConverter(from: microphone, to: format) else {
+                throw HerderError.Local(detail: "The microphone’s audio format is unavailable.")
+            }
+            // The converter belongs to the audio tap after installation.
+            input.installTap(onBus: 0, bufferSize: 1024, format: microphone) { @Sendable buffer, _ in
+                guard let converted = Self.convert(buffer, with: converter),
+                      let data = converted.floatChannelData?[0], converted.frameLength > 0 else { return }
+                audio.yield(Array(UnsafeBufferPointer(start: data, count: Int(converted.frameLength))))
+            }
+            tapped = true
             try engine.start()
         } catch {
-            input.removeTap(onBus: 0)
-            await analyzer.cancelAndFinishNow()
-            return fail("The microphone did not start: \(error.localizedDescription)")
+            if tapped { input.removeTap(onBus: 0) }
+            #if os(iOS)
+            restoreSession()
+            #endif
+            throw error
         }
-        self.analyzer = analyzer
-        self.audio = audio
-        // A result is final text, or a guess at what follows it that the next result replaces.
-        results = Task { [weak self] in
-            var final = ""
-            do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters)
-                    if result.isFinal { final += text }
-                    guard !Task.isCancelled else { return }
-                    heard(result.isFinal ? final : final + text)
-                }
-            } catch {
-                guard let self, self.listening else { return }
-                self.error = "Dictation stopped: \(error.localizedDescription)"
-                self.stop()
+        #if os(iOS)
+        let interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                                  object: session, queue: nil) { notification in
+            if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                audio.finish()
             }
         }
-    }
-
-    /// Stops listening; the last words still land in `heard`.
-    func stop() {
-        end { try? await $0.finalizeAndFinishThroughEndOfInput() }
-    }
-
-    /// Stops listening and drops the words not yet heard, for when the prompt has gone.
-    func cancel() {
-        results?.cancel()
-        end { await $0.cancelAndFinishNow() }
-    }
-
-    private func end(_ finish: @escaping @Sendable (SpeechAnalyzer) async -> Void) {
-        guard listening else { return }
-        listening = false
-        // Not started yet: `start` sees `listening` gone and backs out.
-        guard let analyzer else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        audio?.finish()
-        Task { await finish(analyzer) }
-        self.analyzer = nil
-        audio = nil
-        results = nil
-    }
-
-    private func fail(_ problem: String) {
-        error = problem
-        listening = false
+        #endif
+        return {
+            #if os(iOS)
+            NotificationCenter.default.removeObserver(interruption)
+            #endif
+            engine.stop()
+            input.removeTap(onBus: 0)
+            #if os(iOS)
+            restoreSession()
+            #endif
+        }
     }
 
     /// The microphone's buffer in the format the speech model takes.
@@ -138,7 +266,9 @@ final class Dictation {
         let ratio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
         let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up))
         guard let converted = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else { return nil }
-        var given = false
+        // The converter pulls from this buffer synchronously during convert(to:error:withInputFrom:).
+        nonisolated(unsafe) var given = false
+        nonisolated(unsafe) let source = buffer
         var failure: NSError?
         converter.convert(to: converted, error: &failure) { _, status in
             if given {
@@ -147,7 +277,7 @@ final class Dictation {
             }
             given = true
             status.pointee = .haveData
-            return buffer
+            return source
         }
         return failure == nil ? converted : nil
     }

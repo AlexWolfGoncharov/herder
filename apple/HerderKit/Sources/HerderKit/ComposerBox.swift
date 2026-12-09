@@ -43,8 +43,9 @@ struct ComposerBox<Footer: View>: View {
     @State private var pastes: [String] = []
     @State private var imageError: String?
     @State private var dictation = Dictation()
-    /// The text before dictation started; what is heard follows it.
-    @State private var dictatedAfter = ""
+    @State private var dictatedDraft: (prefix: String, result: String)?
+    @AppStorage("dictationLanguage") private var dictationLanguage = ""
+    @Environment(\.scenePhase) private var scenePhase
     /// Who this composer is to `AppCommands`, which stops its dictation.
     @State private var composerId = UUID()
     #if os(iOS)
@@ -164,7 +165,7 @@ struct ComposerBox<Footer: View>: View {
         // Speak to Chat: it listens once this draft shows, after the draft's kept text is in.
         .onChange(observing: { AppCommands.shared.listening }, initial: true) { _, _ in
             guard AppCommands.shared.takeListening(for: draftKey) else { return }
-            Task { if !dictation.listening { toggleDictation() } }
+            if !dictation.listening, !dictation.transcribing { toggleDictation() }
         }
         // So Speak to Chat's key stops what it started.
         .onChange(of: dictation.listening) { _, listening in
@@ -172,11 +173,20 @@ struct ComposerBox<Footer: View>: View {
         }
         // So Speak to Chat dictates here while this shows, rather than opening a chat.
         .onAppear { AppCommands.shared.composer(composerId, toggle: toggleDictation) }
+        .onChange(of: draftKey) { dictation.cancel() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { dictation.cancel() }
+        }
         .onDisappear {
+            dictation.cancel()
             AppCommands.shared.dictation(composerId, stop: nil)
             AppCommands.shared.composer(composerId, toggle: nil)
         }
         .onChange(of: text) {
+            if let dictatedDraft, text != dictatedDraft.result {
+                self.dictatedDraft = nil
+                dictation.forgetRecording()
+            }
             // A chip deleted from the text takes its image or paste with it.
             PromptText.prune(.image, items: &images, text: &text)
             PromptText.prune(.paste, items: &pastes, text: &text)
@@ -205,20 +215,51 @@ struct ComposerBox<Footer: View>: View {
             if let problem = imageError ?? dictation.error {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(Theme.meta).foregroundStyle(Theme.failure).lineLimit(2)
-            } else if dictation.downloading {
-                Label { Text("Downloading the speech model…") } icon: { ProgressView().controlSize(.mini) }
+            } else if dictation.preparingModel || dictation.transcribing {
+                Label {
+                    Text(dictation.preparingModel ? "Preparing speech model…" : "Transcribing…")
+                } icon: { ProgressView().controlSize(.mini) }
                     .font(Theme.meta).foregroundStyle(Theme.tertiary).lineLimit(1)
             }
-            DictationButton(listening: dictation.listening, action: toggleDictation).composerControl("dictate")
+            dictationLanguageMenu.composerControl("dictation-language")
+            DictationButton(listening: dictation.listening, action: toggleDictation)
+                .disabled(dictation.transcribing)
+                .composerControl("dictate")
             if running && nothingToSend {
                 CircleButton(symbol: "stop.fill", help: "Interrupt", action: stop).composerControl("stop")
             } else {
                 CircleButton(symbol: "arrow.up", help: "Send", shortcut: .send, action: submit)
-                    .disabled(nothingToSend)
+                    .disabled(nothingToSend || dictation.listening || dictation.transcribing)
                     .keyboardShortcut(.send)
                     .composerControl("send")
             }
         }
+    }
+
+    private var dictationLanguageMenu: some View {
+        Menu {
+            Picker("Dictation language", selection: $dictationLanguage) {
+                Text("Auto-detect").tag("")
+                ForEach(Dictation.languageNames, id: \.code) { language in
+                    Text(language.name).tag(language.code)
+                }
+            }
+            if dictation.canRetry, let dictatedDraft, dictatedDraft.result == text,
+               Dictation.languages.contains(dictationLanguage) {
+                Button("Retry Last Dictation", action: retryDictation)
+            }
+        } label: {
+            SwiftUI.Image(systemName: "chevron.down")
+                .font(.caption2)
+                .foregroundStyle(Theme.secondary)
+                .frame(minWidth: ControlHeight.md, minHeight: ControlHeight.md)
+                .hitTarget()
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .disabled(dictation.listening || dictation.transcribing)
+        .accessibilityLabel("Dictation language")
+        .accessibilityValue(Dictation.languageNames.first { $0.code == dictationLanguage }?.name ?? "Auto-detect")
+        .help("Dictation language")
     }
 
     /// Attach: on the Mac it picks files; on iOS it offers the camera, the photo library and
@@ -308,8 +349,10 @@ struct ComposerBox<Footer: View>: View {
 
     /// Sends the prompt; while the skill picker is open, Return chooses its first skill instead.
     private func submit() {
+        guard !dictation.listening, !dictation.transcribing else { return }
         if completeMention() { return }
         dictation.cancel()
+        dictatedDraft = nil
         text = PromptText.commenting(PromptText.expand(text, pastes: pastes), comments: passageComments?.items ?? [])
         passageComments?.items = []
         pastes = []
@@ -321,9 +364,25 @@ struct ComposerBox<Footer: View>: View {
             dictation.stop()
             return
         }
-        dictatedAfter = text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? text : text + " "
+        guard !dictation.transcribing else { return }
+        let language = Dictation.languages.contains(dictationLanguage) ? dictationLanguage : nil
         focus()
-        Task { await dictation.start { heard in text = dictatedAfter + heard } }
+        dictatedDraft = nil
+        dictation.start(language: language) { heard in
+            let prefix = text
+            text = Dictation.appending(heard, to: prefix)
+            dictatedDraft = (prefix, text)
+        }
+    }
+
+    private func retryDictation() {
+        guard let previous = dictatedDraft, previous.result == text,
+              Dictation.languages.contains(dictationLanguage) else { return }
+        dictation.retry(language: dictationLanguage) { heard in
+            guard text == previous.result else { return }
+            text = Dictation.appending(heard, to: previous.prefix)
+            dictatedDraft = (previous.prefix, text)
+        }
     }
 
     private func remove(_ index: Int) {
