@@ -763,7 +763,7 @@ private struct FollowsEnd: ViewModifier {
                 if position.y != nil { position = ScrollPosition() }
                 checkPlaceSoon()
                 guard !scrolling else { return }
-                var next = state.follow(from: old, follows: follows)
+                var next = state.follow(from: old, follows: follows, readerScrolled: wheeled || handJustMoved)
                 // A move up and away from the end, a moment after the transcript moved itself, is
                 // that move landing on the stack's guess of its height, not the reader leaving:
                 // taken as theirs, a session opened short of its end and stayed there. Unless a
