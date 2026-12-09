@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 #if os(macOS)
 import AppKit
+import CoreML
 #endif
 @testable import HerderKit
 
@@ -326,6 +327,34 @@ struct DictationTests {
         await task.value
         #expect(dictation.error?.contains("No speech heard") == true)
         #expect(!dictation.canRetry)
+    }
+
+    @Test func languageDetectionRanksOnlyTheSelectedLanguages() async throws {
+        let logits = try MLMultiArray(shape: [7], dataType: .float32)
+        for index in 0..<logits.count { logits[index] = NSNumber(value: index) }
+        let result = await ComposerWhisper.LanguageSampler(allowedTokens: [2, 4]).update(
+            tokens: [1], logits: logits, logProbs: [0]
+        )
+        #expect(result.tokens == [1, 4])
+    }
+
+    @Test func applePrefersTheSystemVariantAndRespectsExplicitLanguage() {
+        let supported = ["en_US", "en_GB", "fr_FR"].map { Locale(identifier: $0) }
+        let current = Locale(identifier: "en_GB")
+        #expect(ComposerApple.locale(language: nil, preferred: ["en", "fr"], current: current, supported: supported)?.identifier == "en_GB")
+        #expect(ComposerApple.locale(language: "fr", preferred: ["en", "fr"], current: current, supported: supported)?.identifier == "fr_FR")
+        let regionalFormat = Locale(identifier: "en_US@rg=uazzzz")
+        #expect(ComposerApple.locale(language: nil, preferred: ["en"], current: regionalFormat, supported: supported)?.identifier == "en_US")
+        #expect(ComposerApple.locale(language: nil, preferred: ["ru", "uk"], current: current, supported: supported) == nil)
+    }
+
+    @Test func modelDiskUsageCountsDownloadedFiles() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: base) }
+        #expect(ComposerWhisper.bytes(in: base) == 0)
+        try Data(repeating: 7, count: 8_192).write(to: base.appending(path: "model.bin"))
+        #expect(ComposerWhisper.bytes(in: base) >= 8_192)
     }
 
     @Test func whisperTranscribesInTheSelectedOrDetectedLanguage() {

@@ -45,12 +45,17 @@ struct ComposerBox<Footer: View>: View {
     @State private var dictation = Dictation()
     @State private var dictatedDraft: (prefix: String, result: String)?
     @AppStorage("dictationLanguage") private var dictationLanguage = ""
+    @AppStorage("appleDictationLanguage") private var appleDictationLanguage = ""
+    @AppStorage(Dictation.Engine.preferenceKey) private var dictationEngine: Dictation.Engine = .whisper
+    @AppStorage(Dictation.Engine.languagePreferenceKey) private var dictationLanguages = Dictation.Engine.defaultLanguages
+    @State private var appleLanguages: Set<String> = []
     @Environment(\.scenePhase) private var scenePhase
     /// Who this composer is to `AppCommands`, which stops its dictation.
     @State private var composerId = UUID()
     #if os(iOS)
     /// Photos picked to attach, until they load.
     @State private var picked: [PhotosPickerItem] = []
+    @State private var showsDictationSettings = false
     @State private var pickingPhotos = false
     @State private var takingPhoto = false
     @State private var importing = false
@@ -151,6 +156,13 @@ struct ComposerBox<Footer: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         #if os(iOS)
+        .sheet(isPresented: $showsDictationSettings) {
+            NavigationStack {
+                DictationSettings()
+                    .navigationTitle("Dictation")
+                    .toolbar { Button("Done") { showsDictationSettings = false } }
+            }
+        }
         .photosPicker(isPresented: $pickingPhotos, selection: $picked, matching: .images,
                       preferredItemEncoding: .compatible)
         .onChange(of: picked) {
@@ -173,6 +185,13 @@ struct ComposerBox<Footer: View>: View {
             }
         }
         #endif
+        .task(id: dictationEngine) {
+            if dictationEngine == .apple { appleLanguages = await ComposerApple.supportedLanguages() }
+        }
+        .onChange(of: dictationEngine) {
+            dictatedDraft = nil
+            dictation.forgetRecording()
+        }
         .onAppear { if focusesOnAppear { focus() } }
         // Dictate in the menu bar.
         .focusedSceneValue(\.dictationCommand, DictationCommand(listening: dictation.listening, toggle: toggleDictation))
@@ -262,18 +281,40 @@ struct ComposerBox<Footer: View>: View {
         .accessibilityLabel("Microphone signal")
     }
 
+    private var preferredDictationLanguages: Set<String> {
+        Set(dictationLanguages.split(separator: ",").map(String.init)).intersection(Dictation.languages)
+    }
+
+    private var allowedDictationLanguages: Set<String> {
+        let supported = dictationEngine == .apple ? appleLanguages : Set(Dictation.languages)
+        return preferredDictationLanguages.isEmpty ? supported : supported.intersection(preferredDictationLanguages)
+    }
+
+    private var activeDictationLanguage: String? {
+        let code = dictationEngine == .apple ? appleDictationLanguage : dictationLanguage
+        return allowedDictationLanguages.contains(code) ? code : nil
+    }
+
     private var dictationLanguageMenu: some View {
-        Menu {
-            Picker("Dictation language", selection: $dictationLanguage) {
-                Text("Auto-detect").tag("")
-                ForEach(Dictation.languageNames, id: \.code) { language in
+        let selection = dictationEngine == .apple ? $appleDictationLanguage : $dictationLanguage
+        let defaultName = dictationEngine == .apple ? "Preferred Language" : "Auto-detect"
+        return Menu {
+            Picker("Dictation language", selection: Binding(
+                get: { activeDictationLanguage ?? "" }, set: { selection.wrappedValue = $0 }
+            )) {
+                Text(defaultName).tag("")
+                ForEach(Dictation.languageNames.filter { allowedDictationLanguages.contains($0.code) }, id: \.code) { language in
                     Text(language.name).tag(language.code)
                 }
             }
-            if dictation.canRetry, let dictatedDraft, dictatedDraft.result == text,
-               Dictation.languages.contains(dictationLanguage) {
+            if dictation.canRetry, let dictatedDraft, dictatedDraft.result == text, activeDictationLanguage != nil {
                 Button("Retry Last Dictation", action: retryDictation)
             }
+            #if os(iOS)
+            Button("Dictation Settings…") { showsDictationSettings = true }
+            #else
+            SettingsLink { Text("Dictation Settings…") }
+            #endif
         } label: {
             SwiftUI.Image(systemName: "globe")
                 .font(.caption)
@@ -284,7 +325,7 @@ struct ComposerBox<Footer: View>: View {
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .disabled(dictation.listening || dictation.transcribing)
         .accessibilityLabel("Dictation language")
-        .accessibilityValue(Dictation.languageNames.first { $0.code == dictationLanguage }?.name ?? "Auto-detect")
+        .accessibilityValue(Dictation.languageNames.first { $0.code == activeDictationLanguage }?.name ?? defaultName)
         .help("Dictation language")
     }
 
@@ -391,20 +432,21 @@ struct ComposerBox<Footer: View>: View {
             return
         }
         guard !dictation.transcribing else { return }
-        let language = Dictation.languages.contains(dictationLanguage) ? dictationLanguage : nil
+        let engine = dictationEngine
+        let language = activeDictationLanguage
         focus()
         dictatedDraft = nil
-        dictation.start(language: language) { heard in
+        dictation.start(language: language, engine: engine, preferred: preferredDictationLanguages) { heard in
             let prefix = text
             text = Dictation.appending(heard, to: prefix)
-            dictatedDraft = (prefix, text)
+            if engine == dictationEngine { dictatedDraft = (prefix, text) }
         }
     }
 
     private func retryDictation() {
         guard let previous = dictatedDraft, previous.result == text,
-              Dictation.languages.contains(dictationLanguage) else { return }
-        dictation.retry(language: dictationLanguage) { heard in
+              let language = activeDictationLanguage else { return }
+        dictation.retry(language: language) { heard in
             guard text == previous.result else { return }
             text = Dictation.appending(heard, to: previous.prefix)
             dictatedDraft = (previous.prefix, text)

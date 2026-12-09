@@ -10,6 +10,24 @@ import Speech
 final class Dictation {
     enum Access: Sendable { case granted, microphoneDenied }
 
+    enum Engine: String, CaseIterable {
+        case apple, whisper
+        static let preferenceKey = "dictationEngine"
+        static let languagePreferenceKey = "dictationPreferredLanguages"
+        static let defaultLanguages = "en,ru,uk"
+
+        var title: String {
+            switch self {
+            case .apple: "Apple Speech Recognition"
+            case .whisper: "Whisper Large-v3 Turbo"
+            }
+        }
+    }
+
+    /// Freeze the engine and language choices for both passes of a recording and its retry.
+    typealias Decode = @MainActor ([Float], String?) async throws -> String
+    private typealias Prepare = @MainActor () async throws -> Void
+
     typealias Samples = AsyncStream<[Float]>
     typealias Capture = @MainActor (Samples.Continuation) throws -> (() -> Void)
 
@@ -21,6 +39,7 @@ final class Dictation {
     private static let maximumSamples = 120 * sampleRate
     private static let waveformBars = 16
     private static weak var active: Dictation?
+    static var isActive: Bool { active != nil }
 
     private(set) var listening = false
     private(set) var preparingModel = false
@@ -28,14 +47,15 @@ final class Dictation {
     private(set) var waveform: [Float] = []
     private(set) var partial = ""
     private(set) var error: String?
-    var canRetry: Bool { recentSamples != nil }
+    var canRetry: Bool { recentRecording != nil }
 
-    private var recentSamples: [Float]?
+    private struct Recording { let samples: [Float]; let decode: Decode }
+    private var recentRecording: Recording?
 
     @ObservationIgnored private let authorize: @MainActor () async -> Access
     @ObservationIgnored private let prepare: @MainActor () async throws -> Void
     @ObservationIgnored private let capture: Capture
-    @ObservationIgnored private let decode: @MainActor ([Float], String?) async throws -> String
+    @ObservationIgnored private let decode: Decode?
     @ObservationIgnored private var generation: UUID?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var previewJob: Task<Void, Never>?
@@ -44,7 +64,7 @@ final class Dictation {
 
     init(prepare: @escaping @MainActor () async throws -> Void = { try await ComposerWhisper.prepare() },
          capture: @escaping Capture = Dictation.record,
-         decode: @escaping @MainActor ([Float], String?) async throws -> String = ComposerWhisper.transcribe,
+         decode: Decode? = nil,
          authorize: @escaping @MainActor () async -> Access = Dictation.systemAccess) {
         self.authorize = authorize
         self.prepare = prepare
@@ -53,14 +73,29 @@ final class Dictation {
     }
 
     @discardableResult
-    func start(language: String? = nil, heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
+    func start(language: String? = nil, engine: Engine = .whisper, preferred: Set<String> = [],
+               heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
         guard generation == nil else { return nil }
+        let prepare: Prepare
+        let recognize: Decode
+        switch engine {
+        case .apple:
+            prepare = { try await ComposerApple.download(language: language, preferred: preferred) }
+            recognize = { samples, language in
+                try await ComposerApple.transcribe(samples, language: language, preferred: preferred)
+            }
+        case .whisper:
+            prepare = self.prepare
+            recognize = decode ?? { samples, language in
+                try await ComposerWhisper.transcribe(samples, language: language, preferred: preferred)
+            }
+        }
         forgetRecording()
         let id = begin()
         listening = true
         let job = Task { [weak self] in
             guard let self else { return }
-            await run(id: id, language: language, heard: heard)
+            await run(id: id, language: language, prepare: prepare, decode: recognize, heard: heard)
         }
         self.job = job
         return job
@@ -78,14 +113,14 @@ final class Dictation {
     /// Re-decode the recent audio without reopening the microphone.
     @discardableResult
     func retry(language: String, heard: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
-        guard generation == nil, let recentSamples else { return nil }
+        guard generation == nil, let recentRecording else { return nil }
         let id = begin()
         transcribing = true
         let job = Task { [weak self] in
             guard let self else { return }
             defer { if generation == id { reset() } }
             do {
-                try await deliver(recentSamples, id: id, language: language, heard: heard)
+                try await deliver(recentRecording.samples, id: id, language: language, decode: recentRecording.decode, heard: heard)
             } catch {
                 if generation == id { self.error = "Dictation failed: \(error.localizedDescription)" }
             }
@@ -94,7 +129,7 @@ final class Dictation {
         return job
     }
 
-    private func run(id: UUID, language: String?, heard: @MainActor (String) -> Void) async {
+    private func run(id: UUID, language: String?, prepare: Prepare, decode: @escaping Decode, heard: @MainActor (String) -> Void) async {
         defer { if generation == id { reset() } }
         guard generation == id else { return }
         guard await authorize() == .granted else {
@@ -142,7 +177,7 @@ final class Dictation {
                     lastPreview = samples.count
                     previewJob = Task { [weak self, samples] in
                         guard let self else { return }
-                        await preview(samples, id: id, language: language)
+                        await preview(samples, id: id, language: language, decode: decode)
                     }
                 }
             }
@@ -156,8 +191,8 @@ final class Dictation {
                 return
             }
 
-            try await deliver(samples, id: id, language: language) { words in
-                rememberRecording(samples)
+            try await deliver(samples, id: id, language: language, decode: decode) { words in
+                rememberRecording(samples, decode: decode)
                 heard(words)
             }
         } catch {
@@ -171,7 +206,7 @@ final class Dictation {
         EnergyVAD(energyThreshold: 0.003).voiceActivity(in: samples).contains(true)
     }
 
-    private func preview(_ samples: [Float], id: UUID, language: String?) async {
+    private func preview(_ samples: [Float], id: UUID, language: String?, decode: Decode) async {
         defer { if generation == id { previewJob = nil } }
         guard generation == id, listening, !Task.isCancelled else { return }
         let words = try? await decode(samples, language).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,7 +214,7 @@ final class Dictation {
         partial = words
     }
 
-    private func deliver(_ samples: [Float], id: UUID, language: String?,
+    private func deliver(_ samples: [Float], id: UUID, language: String?, decode: Decode,
                          heard: @MainActor (String) -> Void) async throws {
         let words = try await decode(samples, language).trimmingCharacters(in: .whitespacesAndNewlines)
         guard generation == id else { return }
@@ -190,8 +225,8 @@ final class Dictation {
         }
     }
 
-    private func rememberRecording(_ samples: [Float]) {
-        recentSamples = samples
+    private func rememberRecording(_ samples: [Float], decode: @escaping Decode) {
+        recentRecording = Recording(samples: samples, decode: decode)
         forgetTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
             self?.forgetRecording()
@@ -201,7 +236,7 @@ final class Dictation {
     func forgetRecording() {
         forgetTask?.cancel()
         forgetTask = nil
-        recentSamples = nil
+        recentRecording = nil
     }
 
     /// Return finishes dictation. Sending waits for a separate press after the draft is ready.
@@ -315,7 +350,7 @@ final class Dictation {
     }
 
     /// The microphone's buffer in the format the speech model takes.
-    private nonisolated static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter) -> AVAudioPCMBuffer? {
+    nonisolated static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter) -> AVAudioPCMBuffer? {
         let ratio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
         let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up))
         guard let converted = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else { return nil }

@@ -593,6 +593,12 @@ apple = "ShortcutsSettings"
 linux = "linux/src/shortcuts.rs:ShortcutsSettings"
 
 [[screen]]
+id = "dictation-settings"
+name = "Settings: Dictation"
+apple = "DictationSettings"
+linux = { na = "The GTK app has no built-in microphone or local dictation model." }
+
+[[screen]]
 id = "diagnostics-ask"
 name = "Diagnostics question"
 apple = "DiagnosticsAsk"
