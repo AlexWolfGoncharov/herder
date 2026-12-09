@@ -70,7 +70,7 @@ struct DictationSettings: View {
                         ProgressView("Preparing speech models…")
                     }
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(Theme.failure) }
             }
             Section("Spoken Languages") {
                 if engine == .whisper {
