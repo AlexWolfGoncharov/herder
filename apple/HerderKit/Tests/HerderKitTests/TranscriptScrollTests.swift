@@ -165,12 +165,15 @@ final class TranscriptScrollTests {
     @Test func scrolledUpTheReaderKeepsTheirPlaceAsOutputComes() async throws {
         load()
         let scroll = try await open()
-        // By the view's top: the rows the wheel brings into view are drawn as it moves, so the
-        // transcript's height, and with it the distance from the end, settles only after.
+        // Put the reader above the end directly. The wheel-distance tests exercise the gesture
+        // itself, whose synthetic ticks can be dropped independently of incoming output.
         let start = scroll.top
-        await Self.wheel(scroll, 600)
+        Fleet.lastScroll = .now
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: start - 600))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await Self.settle(scroll)
         let top = scroll.top
-        #expect(abs(start - top - 600) <= 1, "\(scroll.position)\n\(transcriptLog())")
+        try #require(top < start && !scroll.atEnd, "\(scroll.position)\n\(transcriptLog())")
         await reply(turn: "n1", words: 200)
         #expect(scroll.top == top)
         for words in stride(from: 0, to: 400, by: 40) {
