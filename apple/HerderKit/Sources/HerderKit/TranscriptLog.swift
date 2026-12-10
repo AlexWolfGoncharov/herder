@@ -110,7 +110,7 @@ struct TranscriptScrollState: Equatable {
         guard follows else { return Follow(follows: false, move: .none) }
         let up = offsetY < old.offsetY - Self.endSlack
         let away = endOffset - offsetY > old.endOffset - old.offsetY + Self.endSlack
-        if up && away && (readerScrolled || endOffset == old.endOffset) {
+        if readerScrolled && up && away {
             return Follow(follows: false, move: .none)
         }
         return Follow(follows: true, move: .toEnd)

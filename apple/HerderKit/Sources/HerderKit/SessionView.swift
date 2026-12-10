@@ -763,7 +763,14 @@ private struct FollowsEnd: ViewModifier {
                 if position.y != nil { position = ScrollPosition() }
                 checkPlaceSoon()
                 guard !scrolling else { return }
-                var next = state.follow(from: old, follows: follows, readerScrolled: wheeled || handJustMoved)
+                #if os(macOS)
+                // A lazy stack can report the resize before it reports the upward offset.
+                let readerScrolled = wheeled || handJustMoved
+                #else
+                // A tap on the status bar scrolls to the top without a drag.
+                let readerScrolled = handJustMoved || state.endOffset == old.endOffset
+                #endif
+                var next = state.follow(from: old, follows: follows, readerScrolled: readerScrolled)
                 // A move up and away from the end, a moment after the transcript moved itself, is
                 // that move landing on the stack's guess of its height, not the reader leaving:
                 // taken as theirs, a session opened short of its end and stayed there. Unless a
