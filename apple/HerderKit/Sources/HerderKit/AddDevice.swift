@@ -591,7 +591,6 @@ struct JoinFleetContent: View {
 
     var body: some View {
         FlowProgress(steps: ["Scan", "Sign in", "Done"], current: join.step)
-            .onboardingControlFrame("join-progress")
         if join.toJoin > 0 {
             Text("Signs in as \(join.person.name), with the passkey your other device uses.")
                 .font(Theme.body).foregroundStyle(Theme.secondary)

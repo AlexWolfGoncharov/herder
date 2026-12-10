@@ -490,7 +490,6 @@ struct AddMachineView: View {
                     .autocorrectionDisabled()
                     .onSubmit(actions.go)
                     .accessibilityIdentifier("pairing-link")
-                    .onboardingControlFrame("pairing-link")
             }
             .padding(.horizontal, Space.p12)
             .frame(minHeight: ControlHeight.lg)

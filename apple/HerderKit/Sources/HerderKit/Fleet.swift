@@ -92,6 +92,9 @@ public final class Fleet {
     @ObservationIgnored private var askedLatest: Set<SessionKey> = []
     /// Images of user messages, fetched once: by attachment id.
     private(set) var attachments: [String: Data] = [:]
+    /// Pages of published React and Markdown artifacts, as their machine renders them
+    /// (`Artifact.rendered`), fetched once: by attachment id.
+    private(set) var previews: [String: Data] = [:]
     /// Project icons the machines list, read into pictures, by the icon's hash.
     private(set) var projectIcons: [String: CGImage] = [:]
     /// Icons fetched that are no picture this app reads, by hash, so they are not fetched again.
@@ -203,6 +206,9 @@ public final class Fleet {
     /// Holds an attachment's bytes as though fetched, for tests.
     func setAttachmentForTesting(_ id: AttachmentId, _ data: Data) { attachments[id] = data }
 
+    /// Holds an artifact's rendered page as though fetched, for tests.
+    func setPreviewForTesting(_ id: AttachmentId, _ page: Data) { previews[id] = page }
+
     /// Rebuilds the lists at most ten times a second. Opening the app replays every session's
     /// events, thousands at once; rebuilding on each kept the main thread busy until the
     /// system killed the app.
@@ -226,11 +232,20 @@ public final class Fleet {
     /// When the last scroll-wheel event arrived: a mouse wheel's, a trackpad's or its momentum's.
     /// A Mac scroll leaves the run loop in its default mode, so its events tell it instead.
     static var lastScroll = Date.distantPast
+    /// Whether the last scroll-wheel event moved up, towards the content's top.
+    static var lastScrollUp = false
     /// How long after its last event a scroll counts as over.
     static let scrollSettles: TimeInterval = 0.15
     private static let scrollMonitor: Any? = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-        MainActor.assumeIsolated { lastScroll = .now }
+        let up = event.scrollingDeltaY > 0
+        MainActor.assumeIsolated { scrolled(up: up) }
         return event
+    }
+
+    /// Notes a scroll-wheel event, as the app gets each.
+    static func scrolled(up: Bool) {
+        lastScroll = .now
+        lastScrollUp = up
     }
 
     /// Whether the user is scrolling, or was a moment ago.
@@ -1002,8 +1017,21 @@ public final class Fleet {
         fetching.insert(id)
         defer { fetching.remove(id) }
         if case .attachment(_, let data)? = try? await client.send(
-            hostId: key.hostId, command: .getAttachment(sessionId: key.sessionId, attachmentId: id)) {
+            hostId: key.hostId, command: .getAttachment(sessionId: key.sessionId, attachmentId: id, preview: false)) {
             attachments[id] = data
+        }
+    }
+
+    /// Fetches a published React or Markdown artifact's page once, rendered by its machine as
+    /// the hub's viewer previews it; views read it from `previews`.
+    func fetchPreview(_ id: AttachmentId, of key: SessionKey) async {
+        let fetch = "preview:\(id)"
+        guard previews[id] == nil, !fetching.contains(fetch) else { return }
+        fetching.insert(fetch)
+        defer { fetching.remove(fetch) }
+        if case .attachment(_, let page)? = try? await client.send(
+            hostId: key.hostId, command: .getAttachment(sessionId: key.sessionId, attachmentId: id, preview: true)) {
+            previews[id] = page
         }
     }
 
