@@ -137,6 +137,7 @@ final class TranscriptScrollTests {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled],
                           backing: .buffered, defer: false)
     let started = Date()
+    private let transcriptScroll = TranscriptScrollProbe()
 
     init() throws {
         guard case .opened(let fleet) = Profile.open(at: temporaryProfile(), client: "test") else {
@@ -165,12 +166,8 @@ final class TranscriptScrollTests {
     @Test func scrolledUpTheReaderKeepsTheirPlaceAsOutputComes() async throws {
         load()
         let scroll = try await open()
-        // Put the reader above the end directly. The wheel-distance tests exercise the gesture
-        // itself, whose synthetic ticks can be dropped independently of incoming output.
         let start = scroll.top
-        Fleet.lastScroll = .now
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: start - 600))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        try await transcriptScroll.moveUp(scroll, by: 600)
         await Self.settle(scroll)
         let top = scroll.top
         try #require(top < start && !scroll.atEnd, "\(scroll.position)\n\(transcriptLog())")
@@ -618,7 +615,11 @@ final class TranscriptScrollTests {
 
     private func show() {
         guard window.contentView?.subviews.isEmpty != false else { return }
-        window.contentView = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: script.key) })
+        window.contentView = NSHostingView(rootView: NavigationStack { SessionView(fleet: fleet, key: script.key) }
+            .environment(\.observeTranscriptScroll) { [weak transcriptScroll] gesture, isAwayFromEnd in
+                transcriptScroll?.gesture = gesture
+                transcriptScroll?.isAwayFromEnd = isAwayFromEnd
+            })
         window.orderFront(nil)
     }
 
@@ -751,6 +752,29 @@ final class TranscriptScrollTests {
     /// actor's other work through between slices.
     private static func runLoop(_ seconds: Double) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+}
+
+@MainActor final class TranscriptScrollProbe {
+    var gesture: (@MainActor (Bool) -> Void)?
+    var isAwayFromEnd: (@MainActor () -> Bool)?
+
+    /// Establishes the reading position without relying on synthetic wheel delivery.
+    func moveUp(_ scroll: NSScrollView, by points: CGFloat) async throws {
+        let setScrolling = try #require(gesture)
+        let isAwayFromEnd = try #require(isAwayFromEnd)
+        setScrolling(true)
+        defer { setScrolling(false) }
+        let clip = scroll.contentView
+        let start = clip.bounds.minY
+        let target = NSPoint(x: clip.bounds.minX, y: start - points)
+        // An in-progress layout can still apply the old bottom anchor on the first move.
+        try #require(await eventually(within: 30) {
+            if isAwayFromEnd() && clip.bounds.minY < start { return true }
+            clip.scroll(to: target)
+            scroll.reflectScrolledClipView(clip)
+            return false
+        })
     }
 }
 

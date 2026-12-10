@@ -19,6 +19,13 @@ struct SessionView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Lets hosted view tests mark a programmatic viewport move as a reader gesture.
+    @Entry var observeTranscriptScroll: (@MainActor (
+        @escaping @MainActor (Bool) -> Void, @escaping @MainActor () -> Bool
+    ) -> Void)? = nil
+}
+
 /// The session `opened`, shown from `key`: itself, or another copy of it; see
 /// `Fleet.source(for:)`. What the view keeps (its scroll, the draft, the terminal) goes by
 /// `opened`, so it stays when `key` moves to another copy.
@@ -587,6 +594,7 @@ private struct FollowsEnd: ViewModifier {
     let place: TranscriptPlace
     let proxy: ScrollViewProxy
     @Binding var follows: Bool
+    @Environment(\.observeTranscriptScroll) private var observeTranscriptScroll
     /// The reader is scrolling: nothing moves the view under their hand.
     @State private var scrolling = false
     /// The view moves, by the reader's hand or a scroll of its own (to the top, from the
@@ -711,6 +719,23 @@ private struct FollowsEnd: ViewModifier {
         }
     }
 
+    private func scrollPhaseChanged(_ phase: ScrollPhase, state: TranscriptScrollState?) {
+        // Not `tracking`, a finger resting on it before any scroll: a long press to
+        // select text is not the reader leaving the end, and the arrow it showed came up
+        // under the edit menu.
+        let byReader = [ScrollPhase.interacting, .decelerating].contains(phase)
+        moving.now = phase != .idle
+        if byReader || scrolling { handAt = .now }
+        log.phase(String(describing: phase), key: key)
+        if byReader && !scrolling { follows = false }
+        if !byReader && scrolling {
+            if let state { follows = state.atEnd(within: TranscriptScrollState.endSlack) }
+            // Let go over rows never drawn: nothing else would tell of it again.
+            if latest.blank { mendBlank() }
+        }
+        scrolling = byReader
+    }
+
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
@@ -741,20 +766,7 @@ private struct FollowsEnd: ViewModifier {
             // down, and a session that streams never let them leave. They follow it again if
             // they let go at the end.
             .onScrollPhaseChange { _, phase, context in
-                // Not `tracking`, a finger resting on it before any scroll: a long press to
-                // select text is not the reader leaving the end, and the arrow it showed came up
-                // under the edit menu.
-                let byReader = [ScrollPhase.interacting, .decelerating].contains(phase)
-                moving.now = phase != .idle
-                if byReader || scrolling { handAt = .now }
-                log.phase(String(describing: phase), key: key)
-                if byReader && !scrolling { follows = false }
-                if !byReader && scrolling {
-                    follows = TranscriptScrollState(context.geometry).atEnd(within: TranscriptScrollState.endSlack)
-                    // Let go over rows never drawn: nothing else would tell of it again.
-                    if latest.blank { mendBlank() }
-                }
-                scrolling = byReader
+                scrollPhaseChanged(phase, state: TranscriptScrollState(context.geometry))
             }
             .onScrollGeometryChange(for: TranscriptScrollState.self, of: { TranscriptScrollState($0) }) { old, state in
                 log.geometry(state, blocks: blocks.count, key: key)
@@ -800,6 +812,11 @@ private struct FollowsEnd: ViewModifier {
             .onAppear {
                 log.appeared(key, blocks: blocks.count)
                 place.rowsMoved = { checkPlaceSoon() }
+                observeTranscriptScroll?({ active in
+                    scrollPhaseChanged(active ? .interacting : .idle, state: latest.state)
+                }, {
+                    latest.state?.atEnd(within: TranscriptScrollState.endSlack) == false
+                })
             }
             .onChange(of: blocks.count) { old, new in
                 log.blocks(from: old, to: new, key: key)
